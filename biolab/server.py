@@ -6,6 +6,7 @@ import os
 
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import ToolAnnotations
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
 from biolab import (
@@ -94,7 +95,7 @@ def _assert_mcp_owner(owner_id: str, ctx: Context) -> None:
 
 
 @mcp.tool(annotations=SEARCH_ANNOTATIONS)
-def search_evidence(
+async def search_evidence(
     query: str,
     agent_id: str,
     ctx: Context,
@@ -109,12 +110,13 @@ def search_evidence(
         sources: any of pubmed, europepmc, clinicaltrials, uniprot, opentargets
         max_results: maximum results to preserve per source (1-50)
     """
-    return evidence_service.search_evidence(
+    return await evidence_service.search_evidence_offloaded(
         _conn,
         query=query,
         agent_id=_bound(agent_id, ctx),
         sources=sources or list(evidence_service.SUPPORTED_SOURCES),
         max_results=max_results,
+        offload=run_in_threadpool,
     )
 
 
@@ -250,10 +252,10 @@ def flush_parsed_document(parser_run_id: str, ctx: Context) -> dict:
 
 
 @mcp.tool(name="search", annotations=SEARCH_ANNOTATIONS)
-def plugin_search(query: str, ctx: Context) -> dict:
+async def plugin_search(query: str, ctx: Context) -> dict:
     """Search all evidence sources for ChatGPT/Codex knowledge compatibility."""
-    result = evidence_service.search_evidence(
-        _conn, query, _bound("openai:search", ctx), list(evidence_service.SUPPORTED_SOURCES), 5
+    result = await evidence_service.search_evidence_offloaded(
+        _conn, query, _bound("openai:search", ctx), list(evidence_service.SUPPORTED_SOURCES), 5, run_in_threadpool
     )
     flattened = []
     for records in result["sources"].values():
@@ -774,7 +776,7 @@ def save_reviewed_evidence(
 
 
 @mcp.tool(annotations=SEARCH_ANNOTATIONS)
-def search_pubmed(query: str, agent_id: str, ctx: Context, max_results: int = 5) -> dict:
+async def search_pubmed(query: str, agent_id: str, ctx: Context, max_results: int = 5) -> dict:
     """Search PubMed and log every retrieved paper to the audit trail.
 
     Args:
@@ -789,7 +791,7 @@ def search_pubmed(query: str, agent_id: str, ctx: Context, max_results: int = 5)
     if not 1 <= max_results <= MAX_RESULTS_CAP:
         raise ValueError(f"max_results must be between 1 and {MAX_RESULTS_CAP}")
 
-    papers = pubmed_client.search_and_fetch(query, max_results)
+    papers = await run_in_threadpool(pubmed_client.search_and_fetch, query, max_results)
     if not papers:
         raise ValueError(f"no PubMed results for query: {query!r}")
 
@@ -817,7 +819,7 @@ def search_pubmed(query: str, agent_id: str, ctx: Context, max_results: int = 5)
 
 
 @mcp.tool(annotations=SEARCH_ANNOTATIONS)
-def search_europepmc(query: str, agent_id: str, ctx: Context, max_results: int = 5) -> dict:
+async def search_europepmc(query: str, agent_id: str, ctx: Context, max_results: int = 5) -> dict:
     """Search Europe PMC and log every retrieved article to the audit trail.
 
     Args:
@@ -832,7 +834,7 @@ def search_europepmc(query: str, agent_id: str, ctx: Context, max_results: int =
     if not 1 <= max_results <= MAX_RESULTS_CAP:
         raise ValueError(f"max_results must be between 1 and {MAX_RESULTS_CAP}")
 
-    articles = europepmc_client.search_and_fetch(query, max_results)
+    articles = await run_in_threadpool(europepmc_client.search_and_fetch, query, max_results)
     if not articles:
         raise ValueError(f"no Europe PMC results for query: {query!r}")
 
@@ -860,7 +862,7 @@ def search_europepmc(query: str, agent_id: str, ctx: Context, max_results: int =
 
 
 @mcp.tool(annotations=SEARCH_ANNOTATIONS)
-def search_clinicaltrials(query: str, agent_id: str, ctx: Context, max_results: int = 5) -> dict:
+async def search_clinicaltrials(query: str, agent_id: str, ctx: Context, max_results: int = 5) -> dict:
     """Search ClinicalTrials.gov and log every retrieved study to the audit trail.
 
     Args:
@@ -875,7 +877,7 @@ def search_clinicaltrials(query: str, agent_id: str, ctx: Context, max_results: 
     if not 1 <= max_results <= MAX_RESULTS_CAP:
         raise ValueError(f"max_results must be between 1 and {MAX_RESULTS_CAP}")
 
-    studies = clinicaltrials_client.search_and_fetch(query, max_results)
+    studies = await run_in_threadpool(clinicaltrials_client.search_and_fetch, query, max_results)
     if not studies:
         raise ValueError(f"no ClinicalTrials.gov results for query: {query!r}")
 
@@ -904,7 +906,7 @@ def search_clinicaltrials(query: str, agent_id: str, ctx: Context, max_results: 
 
 
 @mcp.tool(annotations=SEARCH_ANNOTATIONS)
-def search_biorxiv(
+async def search_biorxiv(
     category: str, agent_id: str, ctx: Context, max_results: int = 5, server: str = "biorxiv"
 ) -> dict:
     """List bioRxiv/medRxiv preprints by category and log each to the audit trail.
@@ -926,7 +928,7 @@ def search_biorxiv(
     if server not in ("biorxiv", "medrxiv"):
         raise ValueError('server must be "biorxiv" or "medrxiv"')
 
-    preprints = biorxiv_client.list_and_fetch(server, category, max_results)
+    preprints = await run_in_threadpool(biorxiv_client.list_and_fetch, server, category, max_results)
     if not preprints:
         raise ValueError(f"no {server} results for category: {category!r}")
 
