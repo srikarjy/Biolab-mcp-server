@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from biolab import fulltext
+from biolab.titles import plain_title
 
 
 def full_paper(conn: Any, project_id: str, retrieval_id: str) -> dict[str, str] | None:
@@ -48,7 +49,7 @@ def render_answer(conn: Any, project_id: str, question: str, result: dict[str, A
                WHERE b.block_id = ? AND r.project_id = ?""",
             (str(citation.get("block_id", "")), project_id),
         ).fetchone()
-        title = json.loads(paper[3]).get("title", paper[1]) if paper else "Uploaded document"
+        title = plain_title(json.loads(paper[3]).get("title", paper[1])) if paper else "Uploaded document"
         passage = chunks.get(str(citation.get("block_id")), {}).get("chunk_text", "")
         lines += [f"### [{number}] {title}", ""]
         if paper:

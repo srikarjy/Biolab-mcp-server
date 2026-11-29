@@ -67,7 +67,8 @@ const enc = encodeURIComponent;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const TABS = ['papers', 'ask', 'graph', 'history'];
 const openReviews = new Set();
-let papers = [], runs = [], lastAnswer = null, messageTimer = 0;
+let papers = [], runs = [], lastAnswer = null, messageTimer = 0, showOldProposals = false;
+const OLD_EXTRACTOR = 'deterministic-graph-v1';
 
 function storedKey() { try { return sessionStorage.getItem('biolab-api-key') || ''; } catch (e) { return ''; } }
 function say(text, isError) {
@@ -107,7 +108,9 @@ async function download(path, options, fallbackName) {
   say('Downloaded ' + link.download);
 }
 
-const titleOf = paper => (paper.snapshot && (paper.snapshot.title || paper.snapshot.name)) || paper.external_id;
+// Some providers return titles with escaped formatting tags. Only the display changes.
+const plainTitle = value => String(value ?? '').replace(/(?:<|&lt;)\/?(?:sup|sub|i|b|em|strong)\s*(?:>|&gt;)/gi, '');
+const titleOf = paper => plainTitle((paper.snapshot && (paper.snapshot.title || paper.snapshot.name)) || paper.external_id);
 const runsFor = id => runs.filter(run => run.retrieval_id === id);
 const sum = (list, field) => list.reduce((total, run) => total + run[field], 0);
 const levelOf = run => run.content_level === 'full_text' ? 'Full text' : 'Abstract only';
@@ -116,7 +119,7 @@ const unparsed = () => papers.filter(paper => !runsFor(paper.retrieval_id).lengt
 function rows() {
   const selected = papers.map(paper => ({key: paper.retrieval_id, paper, title: titleOf(paper), runs: runsFor(paper.retrieval_id)}));
   const known = new Set(papers.map(paper => paper.retrieval_id));
-  return selected.concat(runs.filter(run => !known.has(run.retrieval_id)).map(run => ({key: run.parser_run_id, paper: null, title: run.filename, runs: [run]})));
+  return selected.concat(runs.filter(run => !known.has(run.retrieval_id)).map(run => ({key: run.parser_run_id, paper: null, title: plainTitle(run.filename), runs: [run]})));
 }
 const isReady = row => sum(row.runs, 'accepted_blocks') > 0;
 
@@ -146,7 +149,13 @@ function renderPapers() {
   const boxes = [...document.querySelectorAll('[data-pick]')];
   const shownBefore = boxes.map(box => box.dataset.pick).sort().join();
   const ticked = new Set(boxes.filter(box => box.checked).map(box => box.dataset.pick));
+  // Keep open review panels, and the reader's place in them, across the redraw.
+  const panels = [...document.querySelectorAll('#papers [data-row] .panel')].map(panel => ({key: panel.parentElement.dataset.row, panel, places: scrollPlaces(panel)}));
   $('papers').innerHTML = all.length ? all.map(paperRow).join('') : '<div class="empty">No papers in this project yet. Use “New project” to search, select papers, and add them here.</div>';
+  panels.forEach(({key, panel, places}) => {
+    const fresh = document.querySelector('[data-row="' + CSS.escape(key) + '"] .panel');
+    if (fresh) { fresh.replaceWith(panel); restorePlaces(panel, places); }
+  });
   const waiting = unparsed().length, ready = all.filter(isReady).length;
   $('count-papers').textContent = all.length;
   $('summary').textContent = all.length + (all.length === 1 ? ' paper' : ' papers') + ' · ' + ready + ' ready to query';
@@ -159,20 +168,21 @@ function renderPapers() {
   if (!$('rag').innerHTML || $('rag').querySelector('[data-placeholder]')) $('rag').innerHTML = '<div class="empty" data-placeholder>' + (ready ? 'Ask a question to see an answer with its sources.' : 'No paper is ready yet. In the Papers tab, parse a paper, then accept passages in Review.') + '</div>';
   renderExtract(all);
 }
+const scrollPlaces = panel => [...panel.querySelectorAll('.blocks')].map(list => list.scrollTop);
+const restorePlaces = (panel, places) => panel.querySelectorAll('.blocks').forEach((list, index) => list.scrollTop = places[index] || 0);
 async function renderReview(key) {
   const row = rows().find(item => item.key === key);
   const target = document.querySelector('[data-row="' + CSS.escape(key) + '"] .panel');
   if (!row || !target) return;
   const details = await Promise.all(row.runs.map(run => api('/v1/parser/runs/' + enc(run.parser_run_id))));
-  const scroll = target.querySelector('.blocks')?.scrollTop || 0;
+  const places = scrollPlaces(target);
   target.innerHTML = row.runs.map((run, index) => '<div class="actions"><span class="meta">' + levelOf(run) + ' · ' + run.accepted_blocks + ' accepted · ' + run.pending_blocks + ' unreviewed</span>' + (run.pending_blocks ? '<button type="button" data-accept="' + esc(run.parser_run_id) + '">Accept all ' + run.pending_blocks + ' unreviewed</button>' : '') + '</div><div class="blocks">' +
     details[index].blocks.map(block => '<div class="chunk"><strong>' + esc(block.section_name) + ' · ' + esc(block.review_state) + '</strong>' + esc(block.text) + '<div class="actions">' + ['accepted', 'excluded'].map(state => '<button type="button" class="secondary" data-review="' + state + '" data-key="' + esc(key) + '" data-run-id="' + esc(run.parser_run_id) + '" data-block="' + esc(block.block_id) + '"' + (block.review_state === state ? ' disabled' : '') + '>' + (state === 'accepted' ? 'Accept' : 'Exclude') + '</button>').join('') + '</div></div>').join('') + '</div>').join('');
-  const blocks = target.querySelector('.blocks');
-  if (blocks) blocks.scrollTop = scroll;
+  restorePlaces(target, places);
 }
 function setPicked(count) {
   const boxes = [...document.querySelectorAll('[data-pick]')];
-  const wanted = Math.max(0, Math.min(Number(count) || 0, boxes.length));
+  const wanted = Math.max(0, Math.min(Math.floor(Number(count) || 0), boxes.length));
   boxes.forEach((box, index) => box.checked = index < wanted);
   syncCount();
 }
@@ -196,7 +206,9 @@ async function parseMany(ids) {
   await refresh();
   $('parse-progress').textContent = 'Done: ' + full + ' full text, ' + abstract + ' abstract only, ' + failed.length + ' failed.' + (failed.length ? ' Failed: ' + failed.join('; ') : '');
 }
-const indexProblem = status => 'Not accepted: the search index is unavailable (' + (status.reason || status.status) + ').';
+const indexProblem = status => status.status === 'superseded'
+  ? 'Not applied: a newer decision on this passage was saved first.'
+  : 'Not accepted: the search index is unavailable (' + (status.reason || status.status) + ').';
 
 function graphFacts(facts) {
   if (!facts || !facts.length) return '';
@@ -237,17 +249,23 @@ function renderExtract(all) {
   $('extract').innerHTML = ready.length ? ready.map(row => '<article class="item"><div class="row"><div class="name"><strong>' + esc(row.title) + '</strong></div><div class="do">' + row.runs.filter(run => run.accepted_blocks).map(run => '<button type="button" class="secondary" data-extract="' + esc(run.parser_run_id) + '">Extract graph proposals' + (row.runs.length > 1 ? ' (' + levelOf(run).toLowerCase() + ')' : '') + '</button>').join('') + '</div></div></article>').join('') : '<div class="empty">Accept passages from a paper before extracting its graph.</div>';
 }
 async function loadGraph() {
-  const [stats, pending] = await Promise.all([api(base + '/graph/stats'), api(base + '/graph/proposals?status=pending&limit=500')]);
-  $('count-graph').textContent = stats.pending_proposals;
-  $('graph-stats').textContent = stats.pending_proposals + ' awaiting review · ' + stats.graph_nodes + ' entities · ' + stats.graph_edges + ' relationships recorded';
-  const all = pending.proposals || [];
+  const [stats, pending, deferred] = await Promise.all([api(base + '/graph/stats'), api(base + '/graph/proposals?status=pending&limit=500'), api(base + '/graph/proposals?status=deferred&limit=500')]);
+  const every = (pending.proposals || []).concat(deferred.proposals || []);
+  const old = every.filter(x => x.extractor_version === OLD_EXTRACTOR);
+  const all = showOldProposals ? every : every.filter(x => x.extractor_version !== OLD_EXTRACTOR);
+  const waitingCount = stats.pending_proposals - (showOldProposals ? 0 : old.filter(x => x.status === 'pending').length);
+  $('count-graph').textContent = waitingCount;
+  $('graph-stats').textContent = waitingCount + ' awaiting review · ' + all.filter(x => x.status === 'deferred').length + ' deferred · accepted: ' + stats.accepted_nodes + ' entities, ' + stats.accepted_edges + ' relationships';
   const waiting = x => x.awaiting_entities || [];
   const label = x => x.proposal_type === 'edge'
     ? esc(x.subject_name) + ' — ' + esc(x.payload.predicate.replace(/_/g, ' ')) + ' — ' + esc(x.object_name) + (x.payload.confidence == null ? '' : ' <span class="badge">PubTator score ' + esc(Number(x.payload.confidence).toFixed(2)) + '</span>')
     : esc(x.payload.canonical_name) + ' <span class="badge">' + esc(x.payload.node_type.replace('_', ' ')) + '</span>' + (x.payload.external_id ? ' <span class="meta">' + esc(x.payload.namespace) + ' ' + esc(x.payload.external_id.length > 24 ? x.payload.external_id.slice(0, 24) + '…' : x.payload.external_id) + '</span>' : '');
-  const card = x => '<article class="item pad"><strong>' + label(x) + '</strong>' + (x.evidence ? '<div>“' + esc(x.evidence) + '”</div>' : '') + (waiting(x).length ? '<div class="meta">Accept ' + esc(waiting(x).join(' and ')) + ' first.</div>' : '') + '<div class="actions"><button type="button" data-graph="accepted"' + (waiting(x).length ? ' disabled' : '') + ' data-proposal="' + esc(x.proposal_id) + '">Accept</button><button type="button" class="secondary" data-graph="rejected" data-proposal="' + esc(x.proposal_id) + '">Reject</button><button type="button" class="secondary" data-graph="deferred" data-proposal="' + esc(x.proposal_id) + '">Defer</button></div></article>';
-  const group = (type, heading) => { const found = all.filter(x => x.proposal_type === type); return found.length ? '<h3>' + heading + ' (' + found.length + ')</h3>' + found.map(card).join('') : ''; };
-  $('graph-proposals').innerHTML = group('node', 'Entities') + group('edge', 'Relationships') || '<div class="empty">Nothing is waiting for review.</div>';
+  const card = x => '<article class="item pad"><strong>' + label(x) + '</strong>' + (x.evidence ? '<div>“' + esc(x.evidence) + '”</div>' : '') + (waiting(x).length ? '<div class="meta">Accept ' + esc(waiting(x).join(' and ')) + ' first.</div>' : '') + '<div class="actions"><button type="button" data-graph="accepted"' + (waiting(x).length ? ' disabled' : '') + ' data-proposal="' + esc(x.proposal_id) + '">Accept</button><button type="button" class="secondary" data-graph="rejected" data-proposal="' + esc(x.proposal_id) + '">Reject</button>' + (x.status === 'deferred' ? '' : '<button type="button" class="secondary" data-graph="deferred" data-proposal="' + esc(x.proposal_id) + '">Defer</button>') + '</div></article>';
+  const group = (heading, keep) => { const found = all.filter(keep); return found.length ? '<h3>' + heading + ' (' + found.length + ')</h3>' + found.map(card).join('') : ''; };
+  const open = type => x => x.status === 'pending' && x.proposal_type === type;
+  const listed = group('Entities', open('node')) + group('Relationships', open('edge')) + group('Deferred', x => x.status === 'deferred');
+  const toggle = old.length ? '<div class="actions"><span class="meta">' + old.length + ' proposals from the old text-matching extractor are ' + (showOldProposals ? 'shown' : 'hidden') + '.</span><button type="button" class="secondary" id="toggle-old">' + (showOldProposals ? 'Hide them' : 'Show them') + '</button></div>' : '';
+  $('graph-proposals').innerHTML = toggle + (listed || '<div class="empty">Nothing is waiting for review.</div>');
 }
 async function refresh() {
   const [selected, parsed] = await Promise.all([api(base + '/retrievals'), api(base + '/parser-runs')]);
@@ -292,6 +310,7 @@ document.addEventListener('click', async event => {
     else if (data.accept) { say('Indexing passages…'); const result = await post('/v1/parser/runs/' + enc(data.accept) + '/accept', {}); await refresh(); result.accepted_blocks ? say('Accepted and indexed ' + result.accepted_blocks + ' passages.') : say(indexProblem(result.vector_status), true); keepDisabled = true; }
     else if (data.review) { const result = await post('/v1/parser/runs/' + enc(data.runId) + '/blocks/' + enc(data.block) + '/review', {review_state: data.review}); await refresh(); result.review_state === data.review ? say('Passage ' + data.review + '.') : say(indexProblem(result.vector_status || {}), true); keepDisabled = true; }
     else if (data.extract) { say('Asking PubTator3…'); const result = await post(base + '/graph/extract', {parser_run_id: data.extract, extractor: 'pubtator3'}); await loadGraph(); say('Proposed ' + result.node_proposals + ' entities and ' + result.edge_proposals + ' relationships. Hidden: ' + result.skipped_methods_only + ' found only in methods. Not proposed: ' + result.relations_without_shared_sentence + ' relationships without a shared sentence.'); }
+    else if (button.id === 'toggle-old') { showOldProposals = !showOldProposals; await loadGraph(); }
     else if (data.graph) { await post(base + '/graph/proposals/' + enc(data.proposal) + '/review', {decision: data.graph, reviewer_role: 'owner'}); await loadGraph(); say('Proposal ' + data.graph + '.'); }
     else if (button.id === 'download-answer' && lastAnswer) await download(base + '/rag/answer/export', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question: lastAnswer.question, top_k: 8})}, 'biolab-answer.md');
     else if (button.id === 'save-note' && lastAnswer) { await post(base + '/rag/notes', {question: lastAnswer.question, note_text: lastAnswer.answer, citations: lastAnswer.citations}); await loadNotes(); say('Note saved.'); }

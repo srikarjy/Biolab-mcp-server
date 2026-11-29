@@ -405,6 +405,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       if (key) headers.Authorization = `Bearer ${key}`;
       return fetch(`${apiBase}${url}`, {...options, headers});
     };
+    const plainTitle = value => String(value ?? '').replace(/(?:<|&lt;)\/?(?:sup|sub|i|b|em|strong)\s*(?:>|&gt;)/gi, '');
     const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({
       '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
     }[c]));
@@ -419,7 +420,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       rankingResults.innerHTML = run.candidates.map(candidate => {
         const record = byId[candidate.retrieval_id] || {};
         const snap = record.snapshot || {};
-        const title = snap.title || snap.name || snap.primary_accession || candidate.external_id;
+        const title = plainTitle(snap.title || snap.name || snap.primary_accession || candidate.external_id);
         const components = Object.entries(candidate.score_components).map(([name, value]) =>
           `<span class="score-cell">${escapeHtml(scoreLabel(name))}<strong>${(Number(value) * 100).toFixed(0)}%</strong></span>`).join('');
         const reasons = candidate.reason_codes.map(reason => escapeHtml(reason.replaceAll('_', ' '))).join(', ') || 'No explanation codes';
@@ -573,7 +574,7 @@ DASHBOARD_HTML = r"""<!doctype html>
       if (!response.ok) throw new Error(result.error || `Paper list returned ${response.status}`);
       container.innerHTML = result.retrievals.length ? '<div class="paper-selection-actions"><button class="secondary" type="button" data-parse-selected="'+escapeHtml(projectId)+'">Parse selected papers</button><span class="muted">Select only the papers you want in this project RAG.</span></div>' + result.retrievals.map(paper => {
         const snap = paper.snapshot || {};
-        const title = snap.title || snap.name || snap.primary_accession || paper.external_id;
+        const title = plainTitle(snap.title || snap.name || snap.primary_accession || paper.external_id);
         return `<article class="paper-card"><label><input type="checkbox" data-paper-select="${escapeHtml(paper.retrieval_id)}" ${paper.parser_run_id ? 'checked' : ''}> <strong>${escapeHtml(title)}</strong></label><br><span class="muted">${escapeHtml(paper.source)} · ${escapeHtml(paper.external_id)} · ${escapeHtml(paper.relevance)}</span><br>
           ${paper.parser_run_id ? `<span class="badge">Parsed into project</span>` : `<button class="secondary" type="button" data-paper-parse="${escapeHtml(paper.retrieval_id)}">Parse this MCP paper</button>`}</article>`;
       }).join('') : '<div class="muted">No MCP papers selected yet. Search above, accept a result, then select it for this project.</div>';
@@ -761,7 +762,7 @@ DASHBOARD_HTML = r"""<!doctype html>
         latestRecords = records;
         results.innerHTML = records.map(record => {
           const snap = record.snapshot || {};
-          const title = snap.title || snap.name || snap.primary_accession || record.external_id;
+          const title = plainTitle(snap.title || snap.name || snap.primary_accession || record.external_id);
           const candidateUrl = snap.url || snap.canonical_url || '';
           const url = /^https?:\/\//i.test(candidateUrl) ? candidateUrl : '';
           return `<article class="evidence-card" data-retrieval-id="${escapeHtml(record.retrieval_id)}"><div class="card-meta"><span class="badge">${escapeHtml(record.source)}</span><span class="record-id">${escapeHtml(record.external_id)}</span></div>
@@ -872,12 +873,13 @@ async def search(request: Request) -> JSONResponse:
         if not isinstance(payload, dict):
             return JSONResponse({"error": "request body must be a JSON object"}, status_code=400)
         agent_id = auth.bind_agent_id(str(payload.get("agent_id", "api:user")), request)
-        result = evidence.search_evidence(
+        result = await evidence.search_evidence_offloaded(
             request.app.state.conn,
             query=str(payload.get("query", "")),
             agent_id=agent_id,
             sources=payload.get("sources", list(evidence.SUPPORTED_SOURCES)),
             max_results=int(payload.get("max_results", 5)),
+            offload=run_in_threadpool,
         )
     except (TypeError, ValueError, json.JSONDecodeError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
@@ -1044,8 +1046,10 @@ async def project_retrievals(request: Request) -> JSONResponse:
             saved = workspace.save_retrieval_to_project(request.app.state.conn, request.path_params["project_id"], str(payload.get("retrieval_id", "")), auth.request_identity(request))
             return JSONResponse(saved, status_code=201)
         result = workspace.list_project_retrievals(request.app.state.conn, request.path_params["project_id"], auth.request_identity(request))
-    except ValueError:
-        return JSONResponse({"error": "project not found"}, status_code=404)
+    except ValueError as exc:
+        # Another caller's paper reads the same as a missing one.
+        missing_paper = str(exc) in {"retrieval not found", "retrieval access denied"}
+        return JSONResponse({"error": "retrieval not found" if missing_paper else "project not found"}, status_code=404)
     return JSONResponse({"retrievals": result})
 
 
@@ -1126,11 +1130,10 @@ async def project_rag_search(request: Request) -> JSONResponse:
         return JSONResponse({"error": "project not found"}, status_code=404)
     try:
         payload = await request.json()
+        question, top_k = _question_input(payload)
         sections = payload.get("sections")
         if sections is not None and (not isinstance(sections, list) or not all(isinstance(section, str) for section in sections)):
             return JSONResponse({"error": "sections must be a list of strings"}, status_code=400)
-        question = str(payload.get("question", "")).strip()
-        top_k = int(payload.get("top_k", 8))
         corpus_fingerprint = document_parser.project_corpus_fingerprint(request.app.state.conn, project_id)
         context_fingerprint = workspace.project_context_fingerprint(request.app.state.conn, project_id) + ":" + graph.accepted_fingerprint(request.app.state.conn, project_id, owner_id=auth.request_identity(request))
         question_key = rag.query_key(question, top_k, sections, "search", corpus_fingerprint, context_fingerprint=context_fingerprint)
@@ -1154,13 +1157,27 @@ async def project_rag_search(request: Request) -> JSONResponse:
     return JSONResponse(result)
 
 
+def _question_input(payload: object) -> tuple[str, int]:
+    """Read the question and result count, rejecting wrong types in plain words."""
+    if not isinstance(payload, dict):
+        raise TypeError("request body must be a JSON object")
+    question = payload.get("question", "")
+    if not isinstance(question, str):
+        raise TypeError("question must be a string")
+    top_k = payload.get("top_k", 8)
+    if isinstance(top_k, str) and top_k.strip().isdecimal():
+        top_k = int(top_k)
+    if not isinstance(top_k, int) or isinstance(top_k, bool):
+        raise TypeError("top_k must be a whole number")
+    return question.strip(), top_k
+
+
 def _answer_question(conn, project_id: str, owner_id: str, payload: dict, *, log_question: bool = True) -> dict:
     """Answer from reviewed blocks, cache it and, unless told otherwise, log the question."""
+    question, top_k = _question_input(payload)
     sections = payload.get("sections")
     if sections is not None and (not isinstance(sections, list) or not all(isinstance(section, str) for section in sections)):
         raise ValueError("sections must be a list of strings")
-    question = str(payload.get("question", "")).strip()
-    top_k = int(payload.get("top_k", 8))
     corpus_fingerprint = document_parser.project_corpus_fingerprint(conn, project_id)
     context_fingerprint = workspace.project_context_fingerprint(conn, project_id) + ":" + graph.accepted_fingerprint(conn, project_id, owner_id=owner_id)
     question_key = rag.query_key(question, top_k, sections, "answer", corpus_fingerprint, context_fingerprint=context_fingerprint)
