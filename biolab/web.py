@@ -7,6 +7,7 @@ same evidence and retrieval services as the CLI and MCP server.
 import base64
 import hashlib
 import json
+import re
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -26,10 +27,13 @@ from biolab import (
     document_parser,
     evidence,
     exports,
+    fulltext,
     graph,
     hf_parser,
     inference,
     jobs,
+    papers,
+    pubtator,
     rag,
     ranking,
     rate_limit,
@@ -37,6 +41,7 @@ from biolab import (
     workspace,
     zotero,
 )
+from biolab.project_page import PROJECT_PAGE_HTML
 
 MAX_ENCODED_DOCUMENT_CHARS = ((hf_parser.MAX_DOCUMENT_BYTES + 2) // 3) * 4
 IDEMPOTENCY_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
@@ -151,53 +156,6 @@ OPENAPI_SCHEMA = {
         "/a2a": {"post": {"summary": "A2A JSON-RPC endpoint"}},
     },
 }
-
-PROJECT_PAGE_HTML = r"""<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Project workspace · Biolab</title>
-  <style>
-    :root{--ink:#10212b;--muted:#61747d;--line:#d9e4e5;--paper:#f7faf8;--card:#fff;--teal:#087f78;--dark:#075e5a}
-    *{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 90% 0%,#dff7e7 0,transparent 30rem),var(--paper);color:var(--ink);font-family:Inter,ui-sans-serif,system-ui,sans-serif}
-    .shell{width:min(1120px,calc(100% - 40px));margin:auto;padding:28px 0 64px}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:48px}.brand{font-weight:800}.back{color:var(--dark);font-size:.85rem;font-weight:800;text-decoration:none}.eyebrow{color:var(--teal);font-size:.72rem;font-weight:800;letter-spacing:.14em;text-transform:uppercase}h1{margin:8px 0;font-size:clamp(2.2rem,5vw,4.4rem);letter-spacing:-.06em;line-height:1}.lede{color:var(--muted);line-height:1.6}.grid{display:grid;grid-template-columns:1.15fr .85fr;gap:18px;margin-top:30px}.panel{padding:24px;border:1px solid var(--line);border-radius:20px;background:var(--card);box-shadow:0 18px 50px #174d3d0d}.panel h2{margin:0;font-size:1.1rem}.sub{color:var(--muted);font-size:.82rem;line-height:1.45}.list{display:grid;gap:10px;margin-top:16px}.item{padding:13px;border:1px solid var(--line);border-radius:13px;background:#fbfdfc;font-size:.8rem;line-height:1.45}.item strong{display:block;margin-bottom:4px}.meta{color:var(--muted);font-size:.72rem}.actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}button{padding:.55rem .7rem;border:1px solid var(--teal);border-radius:9px;color:#fff;background:var(--teal);font:inherit;font-size:.72rem;font-weight:800;cursor:pointer}button.secondary{color:var(--dark);background:#edf8f0;border-color:#cde9d6}button:disabled{opacity:.6;cursor:wait}.query{display:grid;gap:9px;margin-top:14px}input{width:100%;padding:.75rem;border:1px solid var(--line);border-radius:10px;font:inherit}.empty{padding:18px;border:1px dashed #bfd4cb;border-radius:12px;color:var(--muted);font-size:.8rem}.chunk{padding:11px;border-top:1px solid var(--line);font-size:.78rem;line-height:1.5}.chunk:first-child{border-top:0}.status{margin-top:12px;color:var(--dark);font-size:.78rem}.error{color:#9b4539}.wide{grid-column:1/-1}@media(max-width:800px){.shell{width:min(100% - 24px,1120px)}.grid{grid-template-columns:1fr}.top{margin-bottom:32px}}
-  </style>
-</head>
-<body><main class="shell">
-  <nav class="top"><span class="brand">biolab / project workspace</span><a class="back" href="/">← Evidence search</a></nav>
-  <header><p class="eyebrow">Project workspace · Step 02</p><h1 id="title">Loading project…</h1><p class="lede" id="description">Loading the selected project and its preserved evidence.</p><div id="context" class="meta"></div></header>
-  <div class="grid">
-    <section class="panel"><h2>Selected MCP papers</h2><p class="sub">These are preserved retrievals selected from the evidence search page. Parsing uses the saved record; there is no upload step.</p><div id="papers" class="list"><div class="empty">Loading selected papers…</div></div></section>
-  <section class="panel"><h2>Query the paper RAG</h2><p class="sub">Answers use only reviewed parser blocks and show their citations.</p><form id="query-form" class="query"><input id="question" required placeholder="What does this paper report about KRAS?"><button>Ask grounded question</button></form><div id="rag" class="list"><div class="empty">Ask a question after indexing reviewed blocks.</div></div><div id="notes" class="list"></div></section>
-    <section class="panel wide"><h2>Parsed papers and review gate</h2><p class="sub">Inspect parser blocks, accept useful passages for the RAG, or exclude them.</p><div id="runs" class="list"><div class="empty">Loading parser runs…</div></div></section>
-    <section class="panel wide"><h2>Knowledge graph review</h2><p class="sub">Graph facts are proposals until a human accepts them. Accepted relationships are the only ones visible to graph expansion.</p><div id="graph-stats" class="meta">Loading graph status…</div><div id="graph-proposals" class="list"><div class="empty">No graph proposals yet.</div></div></section>
-    <section class="panel wide"><h2>Audit ledger</h2><p class="sub">Verify the project history, including retrievals, parsing, reviews, RAG queries, notes, and graph decisions.</p><div class="actions"><button id="audit-button">Verify project audit</button></div><div id="audit-status" class="status">Audit has not been verified in this session.</div><div id="audit-events" class="list"></div></section>
-  </div>
-</main>
-<script>
-const projectId=decodeURIComponent(location.pathname.split('/').filter(Boolean).pop());
-const $=id=>document.getElementById(id);
-const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-async function api(path,options){const r=await fetch(path,options);const d=await r.json();if(!r.ok)throw Error(d.error||('Request failed '+r.status));return d}
-async function load(){
-  try{const report=await api('/v1/projects/'+encodeURIComponent(projectId)+'/report');const p=report.project||{};$('title').textContent=p.name||'Project workspace';$('description').textContent=p.description||'Selected scientific evidence, parser review, and paper-grounded retrieval.';const c=await api('/v1/projects/'+encodeURIComponent(projectId)+'/context');$('context').textContent=[c.objective&&'Objective: '+c.objective,c.research_question&&'Question: '+c.research_question,c.scope&&'Scope: '+c.scope].filter(Boolean).join(' · ')||'No research context saved yet.';await Promise.all([papers(),runs(),notes(),graphReview()]);}
-  catch(e){$('description').innerHTML='<span class="error">'+esc(e.message)+'</span>'}
-}
-async function papers(){const d=await api('/v1/projects/'+encodeURIComponent(projectId)+'/retrievals');const rows=d.retrievals||[];$('papers').innerHTML=rows.length?rows.map(x=>{const s=x.snapshot||{};return '<article class="item"><strong>'+esc(s.title||s.name||x.external_id)+'</strong><span class="meta">'+esc(x.source)+' · '+esc(x.external_id)+'</span><div class="actions"><button data-parse="'+esc(x.retrieval_id)+'">Parse saved paper</button></div></article>'}).join(''):'<div class="empty">No papers selected yet. Return to evidence search and select a preserved result.</div>'}
-async function runs(){const d=await api('/v1/projects/'+encodeURIComponent(projectId)+'/parser-runs');const rows=d.parser_runs||[];$('runs').innerHTML=rows.length?rows.map(x=>'<article class="item" data-run="'+esc(x.parser_run_id)+'"><strong>'+esc(x.title||x.source_name||'Parsed paper')+'</strong><span class="meta">'+esc(x.status||x.review_state||'parsed')+' · '+esc(x.parser_run_id)+'</span><div class="actions"><button class="secondary" data-inspect="'+esc(x.parser_run_id)+'">Inspect blocks</button><button class="secondary" data-extract="'+esc(x.parser_run_id)+'">Extract graph proposals</button></div><div class="blocks"></div></article>').join(''):'<div class="empty">No parsed papers yet. Parse one of the selected papers above.</div>'}
-async function notes(){const d=await api('/v1/projects/'+encodeURIComponent(projectId)+'/rag/notes');const rows=d.notes||[];$('notes').innerHTML=rows.length?'<h3>Saved notes</h3>'+rows.map(x=>'<article class="item"><strong>'+esc(x.note_text)+'</strong><span class="meta">'+esc(x.question||'Saved from RAG')}</span></article>').join(''):''}
-async function graphReview(){const [s,p]=await Promise.all([api('/v1/projects/'+encodeURIComponent(projectId)+'/graph/stats'),api('/v1/projects/'+encodeURIComponent(projectId)+'/graph/proposals?status=pending')]);$('graph-stats').textContent=s.graph_proposals+' proposals · '+s.graph_nodes+' nodes · '+s.graph_edges+' edges · '+s.pending_proposals+' awaiting review';$('graph-proposals').innerHTML=(p.proposals||[]).map(x=>'<article class="item"><strong>'+esc(x.proposal_type)+' proposal · '+esc(x.payload.canonical_name||x.payload.predicate||x.proposal_id)+'</strong><span class="meta">Pending human review · provenance attached</span><div class="actions"><button data-graph-review="accepted" data-proposal="'+esc(x.proposal_id)+'">Accept</button><button class="secondary" data-graph-review="rejected" data-proposal="'+esc(x.proposal_id)+'">Reject</button><button class="secondary" data-graph-review="deferred" data-proposal="'+esc(x.proposal_id)+'">Defer</button></div></article>').join('')||'<div class="empty">No pending graph proposals. Extraction will place source-backed facts here.</div>'}
-document.addEventListener('click',async e=>{const parse=e.target.closest('[data-parse]'),inspect=e.target.closest('[data-inspect]'),review=e.target.closest('[data-review]'),extract=e.target.closest('[data-extract]'),graphReviewButton=e.target.closest('[data-graph-review]');try{
-  if(parse){parse.disabled=true;await api('/v1/projects/'+encodeURIComponent(projectId)+'/retrievals/'+encodeURIComponent(parse.dataset.parse)+'/parse',{method:'POST'});await runs()}
-  if(inspect){const run=inspect.closest('[data-run]'),d=await api('/v1/parser/runs/'+encodeURIComponent(inspect.dataset.inspect));run.querySelector('.blocks').innerHTML=(d.blocks||[]).map(b=>'<div class="chunk"><strong>Page '+esc(b.page_number)+' · '+esc(b.section_name)+' · '+esc(b.review_state)+'</strong><br>'+esc(b.text)+'<div class="actions"><button class="secondary" data-review="accepted" data-run="'+esc(b.parser_run_id)+'" data-block="'+esc(b.block_id)+'">Accept for RAG</button><button class="secondary" data-review="excluded" data-run="'+esc(b.parser_run_id)+'" data-block="'+esc(b.block_id)+'">Exclude</button></div></div>').join('')||'<div class="empty">No blocks.</div>'}
-  if(review){review.disabled=true;await api('/v1/parser/runs/'+encodeURIComponent(review.dataset.run)+'/blocks/'+encodeURIComponent(review.dataset.block)+'/review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({review_state:review.dataset.review})});review.textContent='Saved';}
-  if(extract){extract.disabled=true;const result=await api('/v1/projects/'+encodeURIComponent(projectId)+'/graph/extract',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({parser_run_id:extract.dataset.extract})});extract.textContent='Extracted '+result.node_proposals+' nodes';await graphReview()}
-  if(graphReviewButton){graphReviewButton.disabled=true;await api('/v1/projects/'+encodeURIComponent(projectId)+'/graph/proposals/'+encodeURIComponent(graphReviewButton.dataset.proposal)+'/review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({decision:graphReviewButton.dataset.graphReview,reviewer_role:'owner'})});await graphReview()}
-}catch(e){alert(e.message)}});
-$('audit-button').addEventListener('click',async()=>{const button=$('audit-button'),status=$('audit-status'),events=$('audit-events');button.disabled=true;status.textContent='Verifying hash chain and project provenance…';events.innerHTML='';try{const d=await api('/v1/projects/'+encodeURIComponent(projectId)+'/audit');status.textContent=(d.valid?'Valid audit chain':'Broken audit chain')+' · '+esc(d.event_count)+' events';status.className='status '+(d.valid?'':'error');if(d.first_broken_event_id)status.textContent+=' · first broken event: '+esc(d.first_broken_event_id);events.innerHTML=(d.events||[]).slice().reverse().map(x=>'<article class="item"><strong>'+esc(x.event_type)+'</strong><span class="meta">'+esc(x.actor_id)+' · '+esc(x.created_at)+' · '+esc(x.event_id)+'</span></article>').join('')||'<div class="empty">No audit events recorded.</div>'}catch(e){status.textContent='Audit verification failed: '+e.message;status.className='status error'}finally{button.disabled=false}});
-$('query-form').addEventListener('submit',async e=>{e.preventDefault();$('rag').innerHTML='<div class="empty">Searching reviewed evidence…</div>';try{const q=$('question').value.trim(),d=await api('/v1/projects/'+encodeURIComponent(projectId)+'/rag/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,top_k:8})});if(d.status==='disabled'){$('rag').innerHTML='<div class="empty">RAG is not active: '+esc(d.reason)+'</div>';return}const answer=d.grounded?'<article class="item"><strong>Grounded answer</strong>'+esc(d.answer)+'<div class="meta">'+(d.citations||[]).map(c=>'Page '+esc(c.page_number)+' · '+esc(c.section_name)+' · '+esc(c.content_hash)).join(' | ')+'</div></article>':'<div class="empty">'+esc(d.answer||'No supported answer.')+'</div>';const facts=(d.graph_context||[]).map(x=>'<article class="chunk"><strong>Accepted graph fact</strong><br>'+esc(x.subject)+' '+esc(x.predicate)+' '+esc(x.object)+'</article>').join('');const passages=(d.chunks||[]).map(x=>'<article class="chunk"><strong>Supporting passage · Page '+esc(x.page_number)+' · '+esc(x.section_name)+'</strong><br>'+esc(x.chunk_text)+'</article>').join('');$('rag').innerHTML=answer+facts+passages}catch(e){$('rag').innerHTML='<div class="empty error">'+esc(e.message)+'</div>'}});
-load();
-</script></body></html>"""
 
 DASHBOARD_HTML = r"""<!doctype html>
 <html lang="en">
@@ -352,6 +310,10 @@ DASHBOARD_HTML = r"""<!doctype html>
             <input id="project-name" required placeholder="New project name">
             <button type="submit">Create project</button>
           </form>
+          <div id="selection" class="project-detail" role="status">No papers selected. Use “Select for project” on search results.</div>
+          <div class="mini-form"><label class="sr-only" for="add-target">Existing project</label>
+            <select id="add-target"><option value="">Add to existing project…</option></select>
+            <button id="add-selected" class="secondary" type="button" disabled>Add selected</button></div>
           <ul id="projects" class="project-list"><li class="muted">Loading…</li></ul>
           <div id="project-detail" class="project-detail" hidden></div>
         </section>
@@ -399,6 +361,37 @@ DASHBOARD_HTML = r"""<!doctype html>
     let latestRecords = [];
     let latestRanking = null;
     let latestProjectId = null;
+    const selectedPapers = new Map();
+    const selectionBox = document.querySelector('#selection');
+    const addTarget = document.querySelector('#add-target');
+    const addSelected = document.querySelector('#add-selected');
+    const apiKeyInput = document.querySelector('#api-key');
+    try { apiKeyInput.value = sessionStorage.getItem('biolab-api-key') || ''; } catch (error) {}
+    apiKeyInput.addEventListener('change', () => {
+      try { sessionStorage.setItem('biolab-api-key', apiKeyInput.value.trim()); } catch (error) {}
+      loadProjects();
+    });
+    function renderSelection() {
+      const count = selectedPapers.size;
+      selectionBox.innerHTML = count
+        ? `<strong>${count} paper${count === 1 ? '' : 's'} selected</strong><br>${[...selectedPapers.values()].map(escapeHtml).join('<br>')}<br><span class="muted">Create a project below, or add them to an existing one.</span>`
+        : 'No papers selected. Use “Select for project” on search results.';
+      addSelected.disabled = !(count && addTarget.value);
+    }
+    async function addSelectionTo(projectId) {
+      for (const retrievalId of [...selectedPapers.keys()]) {
+        const response = await apiFetch(`/v1/projects/${encodeURIComponent(projectId)}/retrievals`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({retrieval_id: retrievalId})});
+        if (!response.ok) { const result = await response.json().catch(() => ({})); throw new Error(result.error?.message || result.error || `Selection returned ${response.status}`); }
+        selectedPapers.delete(retrievalId);
+      }
+      window.location.href = `/projects/${encodeURIComponent(projectId)}`;
+    }
+    addTarget.addEventListener('change', renderSelection);
+    addSelected.addEventListener('click', async () => {
+      addSelected.disabled = true;
+      try { await addSelectionTo(addTarget.value); }
+      catch (error) { renderSelection(); selectionBox.append(document.createElement('br'), String(error)); }
+    });
     let latestInferenceRunId = null;
     const apiBase = window.location.pathname.startsWith('/api') ? '/api' : '';
     const apiFetch = (url, options = {}) => {
@@ -540,6 +533,8 @@ DASHBOARD_HTML = r"""<!doctype html>
     async function loadProjects() {
       const response = await apiFetch('/v1/projects');
       const result = await response.json();
+      addTarget.innerHTML = '<option value="">Add to existing project…</option>' + result.projects.map(p => `<option value="${escapeHtml(p.project_id)}">${escapeHtml(p.name)}</option>`).join('');
+      renderSelection();
       projectPicker.innerHTML = '<option value="">Choose a project…</option>' + result.projects.map(p => `<option value="${escapeHtml(p.project_id)}">${escapeHtml(p.name)}</option>`).join('');
       document.querySelector('#projects').innerHTML = result.projects.length
         ? result.projects.map(p => `<li><button class="project-item" type="button" data-project-id="${escapeHtml(p.project_id)}"><strong>${escapeHtml(p.name)}</strong><code>${escapeHtml(maskId(p.project_id))}</code></button></li>`).join('')
@@ -702,7 +697,7 @@ DASHBOARD_HTML = r"""<!doctype html>
           if (!response.ok) throw new Error(`Save note returned ${response.status}`);
           await loadProjectPapers(saveNote.dataset.projectId);
         }
-      } catch (error) { window.alert(String(error)); }
+      } catch (error) { document.querySelector('#project-detail').textContent = String(error); }
     });
     document.querySelector('#project-form').addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -723,7 +718,8 @@ DASHBOARD_HTML = r"""<!doctype html>
         const created = await response.json();
         nameInput.value = '';
         await loadProjects();
-        if (created.project_id) await loadProject(created.project_id);
+        if (selectedPapers.size) { detail.textContent = 'Adding selected papers…'; await addSelectionTo(created.project_id); }
+        else if (created.project_id) await loadProject(created.project_id);
       } catch (error) {
         detail.textContent = String(error);
       }
@@ -766,7 +762,7 @@ DASHBOARD_HTML = r"""<!doctype html>
           return `<article class="evidence-card" data-retrieval-id="${escapeHtml(record.retrieval_id)}"><div class="card-meta"><span class="badge">${escapeHtml(record.source)}</span><span class="record-id">${escapeHtml(record.external_id)}</span></div>
             <h3>${escapeHtml(title)}</h3><p>Preserved retrieval <code>${escapeHtml(record.retrieval_id)}</code></p>
             ${url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">Open source ↗</a>` : ''}
-            <button class="secondary" type="button" data-select-retrieval="${escapeHtml(record.retrieval_id)}" style="margin-top:10px">Select for project</button></article>`;
+            <button class="secondary" type="button" data-select-retrieval="${escapeHtml(record.retrieval_id)}" style="margin-top:10px">${selectedPapers.has(record.retrieval_id) ? 'Selected ✓ (click to remove)' : 'Select for project'}</button></article>`;
         }).join('') || '<div class="empty">No records returned. Check the source selection or broaden the question.</div>';
         if (records.length) {
           rankingSection.hidden = false;
@@ -787,18 +783,14 @@ DASHBOARD_HTML = r"""<!doctype html>
         rankingSection.hidden = true;
       } finally { button.disabled = false; document.querySelector('#search-label').textContent = 'Search and preserve evidence'; }
     });
-    results.addEventListener('click', async (event) => {
+    results.addEventListener('click', (event) => {
       const button = event.target.closest('[data-select-retrieval]');
       if (!button) return;
-      if (!latestProjectId) { window.alert('Select or create a project first.'); return; }
-      button.disabled = true;
-      try {
-        const response = await apiFetch(`/v1/projects/${encodeURIComponent(latestProjectId)}/retrievals`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({retrieval_id: button.dataset.selectRetrieval})});
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `Selection returned ${response.status}`);
-        button.textContent = 'Selected for project';
-        await loadProject(latestProjectId);
-      } catch (error) { button.disabled = false; button.textContent = String(error); }
+      const id = button.dataset.selectRetrieval;
+      if (selectedPapers.has(id)) selectedPapers.delete(id);
+      else selectedPapers.set(id, button.closest('article').querySelector('h3').textContent);
+      button.textContent = selectedPapers.has(id) ? 'Selected ✓ (click to remove)' : 'Select for project';
+      renderSelection();
     });
     verify(); loadProjects();
   </script>
@@ -829,8 +821,8 @@ async def dashboard(_request: Request) -> HTMLResponse:
 
 async def project_page(request: Request) -> HTMLResponse:
     project_id = request.path_params["project_id"]
-    report = workspace.get_project_report(request.app.state.conn, project_id, auth.request_identity(request))
-    if report is None:
+    exists = request.app.state.conn.execute("SELECT 1 FROM projects WHERE project_id = ?", (project_id,)).fetchone()
+    if exists is None:
         return HTMLResponse("Project not found", status_code=404)
     return HTMLResponse(PROJECT_PAGE_HTML)
 
@@ -1044,17 +1036,62 @@ async def project_retrievals(request: Request) -> JSONResponse:
 
 
 async def parse_project_retrieval(request: Request) -> JSONResponse:
+    project_id = request.path_params["project_id"]
+    retrieval_id = request.path_params["retrieval_id"]
+    owner_id = auth.request_identity(request)
     try:
+        body = await request.body()
+        payload = json.loads(body) if body else {}
+        if not isinstance(payload, dict):
+            return JSONResponse({"error": "request body must be a JSON object"}, status_code=400)
         result = document_parser.create_parser_run_from_retrieval(
-            request.app.state.conn, request.path_params["project_id"], request.path_params["retrieval_id"], auth.request_identity(request)
+            request.app.state.conn, project_id, retrieval_id, owner_id, full_text=payload.get("full_text") is True
         )
-        audit.record(request.app.state.conn, request.path_params["project_id"], "paper_parsed", "parser_run", result["parser_run_id"], auth.request_identity(request), {"retrieval_id": request.path_params["retrieval_id"], "block_count": result.get("block_count", 0)})
-        request.app.state.conn.commit()
+        if not result["reused"]:
+            audit.record(request.app.state.conn, project_id, "paper_parsed", "parser_run", result["parser_run_id"], owner_id, {"retrieval_id": retrieval_id, "block_count": result.get("block_count", 0), "content_level": result["content_level"]})
+            request.app.state.conn.commit()
+    except json.JSONDecodeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=404)
     except RuntimeError as exc:
         return JSONResponse({"error": str(exc)}, status_code=503)
-    return JSONResponse(result, status_code=201)
+    return JSONResponse(result, status_code=200 if result["reused"] else 201)
+
+
+async def parser_accept_pending(request: Request) -> JSONResponse:
+    parser_run_id = request.path_params["parser_run_id"]
+    owner_id = auth.request_identity(request)
+    try:
+        result = document_parser.accept_pending_blocks(request.app.state.conn, parser_run_id, owner_id)
+    except ValueError:
+        return JSONResponse({"error": "parser run not found"}, status_code=404)
+    run = document_parser.get_parser_run(request.app.state.conn, parser_run_id)
+    if run and result["accepted_blocks"]:
+        audit.record(request.app.state.conn, run["project_id"], "parser_run_accepted", "parser_run", parser_run_id, owner_id, {"accepted_blocks": result["accepted_blocks"]})
+        request.app.state.conn.commit()
+    return JSONResponse(result)
+
+
+async def project_full_paper(request: Request) -> Response:
+    project_id = request.path_params["project_id"]
+    retrieval_id = request.path_params["retrieval_id"]
+    owner_id = auth.request_identity(request)
+    format_name = request.query_params.get("format", "txt")
+    if format_name not in {"txt", "xml"}:
+        return JSONResponse({"error": "format must be txt or xml"}, status_code=400)
+    if not workspace.has_project_access(request.app.state.conn, project_id, owner_id):
+        return JSONResponse({"error": "project not found"}, status_code=404)
+    paper = papers.full_paper(request.app.state.conn, project_id, retrieval_id)
+    if paper is None:
+        return JSONResponse({"error": "no open-access full text has been parsed for this paper"}, status_code=404)
+    text = paper["xml"] if format_name == "xml" else fulltext.plain_text(paper["xml"])
+    content = text.encode("utf-8")
+    exports.record_export(request.app.state.conn, project_id, f"fulltext-{format_name}", content, owner_id)
+    audit.record(request.app.state.conn, project_id, "full_paper_downloaded", "retrieval", retrieval_id, owner_id, {"pmcid": paper["pmcid"], "format": format_name, "fulltext_retrieval_id": paper["fulltext_retrieval_id"]})
+    request.app.state.conn.commit()
+    media_type = "application/xml" if format_name == "xml" else "text/plain; charset=utf-8"
+    return Response(content, media_type=media_type, headers={"Content-Disposition": f'attachment; filename="{paper["pmcid"]}.{format_name}"'})
 
 
 async def project_rag_search(request: Request) -> JSONResponse:
@@ -1091,46 +1128,72 @@ async def project_rag_search(request: Request) -> JSONResponse:
     return JSONResponse(result)
 
 
+def _answer_question(conn, project_id: str, owner_id: str, payload: dict) -> dict:
+    """Answer from reviewed blocks, then cache, audit and log the question."""
+    sections = payload.get("sections")
+    if sections is not None and (not isinstance(sections, list) or not all(isinstance(section, str) for section in sections)):
+        raise ValueError("sections must be a list of strings")
+    question = str(payload.get("question", "")).strip()
+    top_k = int(payload.get("top_k", 8))
+    corpus_fingerprint = document_parser.project_corpus_fingerprint(conn, project_id)
+    context_fingerprint = workspace.project_context_fingerprint(conn, project_id) + ":" + graph.accepted_fingerprint(conn, project_id, owner_id=owner_id)
+    question_key = rag.query_key(question, top_k, sections, "answer", corpus_fingerprint, context_fingerprint=context_fingerprint)
+    cached = conn.execute("SELECT result_json FROM rag_query_cache WHERE project_id = ? AND question_key = ?", (project_id, question_key)).fetchone()
+    if cached:
+        result = json.loads(cached[0])
+        try:
+            document_parser.validate_rag_result(conn, project_id, result)
+        except ValueError:
+            conn.execute("DELETE FROM rag_query_cache WHERE project_id = ? AND question_key = ?", (project_id, question_key))
+            cached = None
+    if not cached:
+        result = rag.answer_parser_context(project_id, question, top_k, sections)
+        result["graph_context"] = graph.query_context(conn, project_id, question, owner_id=owner_id, limit=top_k)
+        document_parser.validate_rag_result(conn, project_id, result)
+        result["cached"] = False
+        if result.get("status") == "active":
+            conn.execute("INSERT OR REPLACE INTO rag_query_cache (project_id, question_key, question, result_json, created_at, embedding_model) VALUES (?, ?, ?, ?, datetime('now'), ?)", (project_id, question_key, question, json.dumps(result), rag.embedding_client.model_name()))
+    else:
+        result["cached"] = True
+    audit.record(conn, project_id, "rag_answered", "project", project_id, owner_id, {"question": question, "grounded": result.get("grounded", False), "cached": bool(cached), "graph_edge_ids": [item.get("edge_id") for item in result.get("graph_context", [])]})
+    workspace.record_query(conn, project_id, question, "answer", bool(cached), result.get("status", ""), owner_id)
+    conn.commit()
+    return result
+
+
 async def project_rag_answer(request: Request) -> JSONResponse:
     project_id = request.path_params["project_id"]
     owner_id = auth.request_identity(request)
     if not workspace.has_project_access(request.app.state.conn, project_id, owner_id):
         return JSONResponse({"error": "project not found"}, status_code=404)
     try:
-        payload = await request.json()
-        sections = payload.get("sections")
-        if sections is not None and (not isinstance(sections, list) or not all(isinstance(section, str) for section in sections)):
-            return JSONResponse({"error": "sections must be a list of strings"}, status_code=400)
-        question = str(payload.get("question", "")).strip()
-        top_k = int(payload.get("top_k", 8))
-        corpus_fingerprint = document_parser.project_corpus_fingerprint(request.app.state.conn, project_id)
-        context_fingerprint = workspace.project_context_fingerprint(request.app.state.conn, project_id) + ":" + graph.accepted_fingerprint(request.app.state.conn, project_id, owner_id=owner_id)
-        question_key = rag.query_key(question, top_k, sections, "answer", corpus_fingerprint, context_fingerprint=context_fingerprint)
-        cached = request.app.state.conn.execute("SELECT result_json FROM rag_query_cache WHERE project_id = ? AND question_key = ?", (project_id, question_key)).fetchone()
-        if cached:
-            result = json.loads(cached[0])
-            try:
-                document_parser.validate_rag_result(request.app.state.conn, project_id, result)
-            except ValueError:
-                request.app.state.conn.execute("DELETE FROM rag_query_cache WHERE project_id = ? AND question_key = ?", (project_id, question_key))
-                cached = None
-        if not cached:
-            result = rag.answer_parser_context(project_id, question, top_k, sections)
-            result["graph_context"] = graph.query_context(request.app.state.conn, project_id, question, owner_id=owner_id, limit=top_k)
-            document_parser.validate_rag_result(request.app.state.conn, project_id, result)
-            result["cached"] = False
-            if result.get("status") == "active":
-                request.app.state.conn.execute("INSERT OR REPLACE INTO rag_query_cache (project_id, question_key, question, result_json, created_at, embedding_model) VALUES (?, ?, ?, ?, datetime('now'), ?)", (project_id, question_key, question, json.dumps(result), rag.embedding_client.model_name()))
-        else:
-            result["cached"] = True
-        audit.record(request.app.state.conn, project_id, "rag_answered", "project", project_id, owner_id, {"question": question, "grounded": result.get("grounded", False), "cached": bool(cached), "graph_edge_ids": [item.get("edge_id") for item in result.get("graph_context", [])]})
-        workspace.record_query(request.app.state.conn, project_id, question, "answer", bool(cached), result.get("status", ""), owner_id)
-        request.app.state.conn.commit()
+        result = _answer_question(request.app.state.conn, project_id, owner_id, await request.json())
     except (ValueError, TypeError, json.JSONDecodeError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     except RuntimeError as exc:
         return JSONResponse({"error": str(exc)}, status_code=503)
     return JSONResponse(result)
+
+
+async def project_rag_answer_export(request: Request) -> Response:
+    project_id = request.path_params["project_id"]
+    owner_id = auth.request_identity(request)
+    if not workspace.has_project_access(request.app.state.conn, project_id, owner_id):
+        return JSONResponse({"error": "project not found"}, status_code=404)
+    try:
+        payload = await request.json()
+        result = _answer_question(request.app.state.conn, project_id, owner_id, payload)
+        if not result.get("grounded"):
+            return JSONResponse({"error": "there is no grounded answer to download for this question"}, status_code=409)
+        content = papers.render_answer(request.app.state.conn, project_id, str(payload.get("question", "")).strip(), result).encode("utf-8")
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except RuntimeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=503)
+    exports.record_export(request.app.state.conn, project_id, "answer-markdown", content, owner_id)
+    audit.record(request.app.state.conn, project_id, "answer_downloaded", "project", project_id, owner_id, {"size_bytes": len(content)})
+    request.app.state.conn.commit()
+    return Response(content, media_type="text/markdown; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="biolab-answer.md"'})
 
 
 async def project_rag_notes(request: Request) -> JSONResponse:
@@ -1384,15 +1447,30 @@ async def project_graph_stats(request: Request) -> JSONResponse:
     return JSONResponse(result)
 
 
+def _extract_graph(conn, project_id: str, owner_id: str, payload: dict) -> dict:
+    """Run the chosen extractor on a parser run that belongs to this project."""
+    extractors = {"deterministic": graph.extract_parser_run, "pubtator3": pubtator.extract_parser_run}
+    extract = extractors.get(str(payload.get("extractor", "deterministic")))
+    if extract is None:
+        raise ValueError("extractor must be deterministic or pubtator3")
+    parser_run_id = str(payload.get("parser_run_id", ""))
+    run = conn.execute("SELECT project_id FROM parser_runs WHERE parser_run_id = ?", (parser_run_id,)).fetchone()
+    if run is None or run[0] != project_id:
+        raise ValueError("parser run not found")
+    return extract(conn, parser_run_id, owner_id=owner_id)
+
+
 async def project_graph_extract(request: Request) -> JSONResponse:
     try:
         payload = await request.json()
-        result = graph.extract_parser_run(
-            request.app.state.conn, str(payload.get("parser_run_id", "")),
-            owner_id=auth.request_identity(request),
+        result = _extract_graph(
+            request.app.state.conn, request.path_params["project_id"],
+            auth.request_identity(request), payload,
         )
     except (AttributeError, TypeError, ValueError, json.JSONDecodeError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
+    except RuntimeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=503)
     return JSONResponse(result, status_code=201)
 
 
@@ -1733,7 +1811,8 @@ class RestApiKeyAuthMiddleware:
                         headers.append("retry-after", str(decision.retry_after))
             await send(message)
 
-        if path in {"/", "/health", "/openapi.json", "/.well-known/agent-card.json"}:
+        public_page = scope.get("method") == "GET" and re.fullmatch(r"/projects/[^/]+", path)
+        if path in {"/", "/health", "/openapi.json", "/.well-known/agent-card.json"} or public_page:
             await self.app(scope, receive, send_with_request_id)
             return
 
@@ -1864,6 +1943,9 @@ def api_routes() -> list[Route]:
         Route("/v1/projects/{project_id}/retrievals/{retrieval_id}/parse", parse_project_retrieval, methods=["POST"]),
         Route("/v1/projects/{project_id}/rag/search", project_rag_search, methods=["POST"]),
         Route("/v1/projects/{project_id}/rag/answer", project_rag_answer, methods=["POST"]),
+        Route("/v1/projects/{project_id}/rag/answer/export", project_rag_answer_export, methods=["POST"]),
+        Route("/v1/projects/{project_id}/retrievals/{retrieval_id}/fulltext", project_full_paper),
+        Route("/v1/parser/runs/{parser_run_id}/accept", parser_accept_pending, methods=["POST"]),
         Route("/v1/projects/{project_id}/rag/notes", project_rag_notes, methods=["GET", "POST"]),
         Route("/v1/parser/runs/{parser_run_id}", parser_detail),
         Route("/v1/parser/runs/{parser_run_id}/blocks/{block_id}/review", parser_block_review, methods=["POST"]),

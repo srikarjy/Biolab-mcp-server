@@ -315,12 +315,14 @@ def list_project_retrievals(conn: Any, project_id: str, owner_id: str) -> list[d
     if not has_project_access(conn, project_id, owner_id):
         raise ValueError("project access denied")
     rows = conn.execute(
-        """SELECT DISTINCT r.retrieval_id, r.source, r.external_id, r.retrieved_at, r.snapshot,
-                  ci.relevance, pr.parser_run_id
+        """SELECT r.retrieval_id, r.source, r.external_id, r.retrieved_at, r.snapshot,
+                  MIN(ci.relevance),
+                  (SELECT pr.parser_run_id FROM parser_runs pr
+                   WHERE pr.retrieval_id = r.retrieval_id AND pr.project_id = ?
+                   ORDER BY pr.created_at DESC LIMIT 1)
            FROM collection_items ci JOIN evidence_collections ec ON ec.collection_id = ci.collection_id
            JOIN retrievals r ON r.retrieval_id = ci.retrieval_id
-           LEFT JOIN parser_runs pr ON pr.retrieval_id = r.retrieval_id AND pr.project_id = ?
-           WHERE ec.project_id = ? ORDER BY r.retrieved_at DESC""",
+           WHERE ec.project_id = ? GROUP BY r.retrieval_id ORDER BY r.retrieved_at DESC""",
         (project_id, project_id),
     ).fetchall()
     return [{

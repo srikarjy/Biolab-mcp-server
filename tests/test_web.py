@@ -591,8 +591,9 @@ def test_project_click_opens_dedicated_workspace_page(tmp_path):
         missing = client.get("/projects/not-a-project")
 
     assert page.status_code == 200
-    assert "Selected MCP papers" in page.text
-    assert "Parsed papers and review gate" in page.text
+    assert "How many papers do you want to parse?" in page.text
+    for tab in ("papers", "ask", "graph", "history"):
+        assert f'data-tab="{tab}"' in page.text and f'id="view-{tab}"' in page.text
     assert "Knowledge graph review" in page.text
     assert "Extract graph proposals" in page.text
     assert 'type="file"' not in page.text.lower()
