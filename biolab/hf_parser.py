@@ -80,7 +80,8 @@ def _normalize(raw: Any) -> list[dict[str, Any]]:  # noqa: PLR0912
             if not text:
                 continue
             block_type = str(block.get("type") or block.get("label") or "text")
-            metadata = dict(block.get("metadata") if isinstance(block.get("metadata"), dict) else {})
+            raw_metadata = block.get("metadata")
+            metadata = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
             for key in ("caption", "table_id", "figure_id", "rows", "columns"):
                 if key in block and key not in metadata:
                     metadata[key] = block[key]

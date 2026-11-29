@@ -39,10 +39,11 @@ def project_notebook(report: dict[str, Any], query_history: list[dict[str, Any]]
         f"status `{item.get('result_status', '')}`, cached `{item.get('cache_hit', False)}`"
         for item in query_history
     ) or "- No recorded queries."
+    notes_text = "\n".join(note_lines) or "- No saved notes."
     cells = [
         {"cell_type": "markdown", "metadata": {}, "source": [f"# {project.get('name', 'Biolab project')}\n\n{context}"]},
         {"cell_type": "markdown", "metadata": {}, "source": [f"## Selected papers\n\n{papers}"]},
-        {"cell_type": "markdown", "metadata": {}, "source": [f"## Saved cited notes\n\n{'\n'.join(note_lines) or '- No saved notes.'}"]},
+        {"cell_type": "markdown", "metadata": {}, "source": [f"## Saved cited notes\n\n{notes_text}"]},
         {"cell_type": "markdown", "metadata": {}, "source": [f"## Query history\n\n{history}"]},
         {"cell_type": "markdown", "metadata": {}, "source": [
             "## Audit status\n\n"

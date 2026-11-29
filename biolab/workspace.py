@@ -336,7 +336,7 @@ def save_project_note(conn: Any, project_id: str, question: str, note_text: str,
         raise ValueError("project access denied")
     if not note_text.strip():
         raise ValueError("note_text must not be empty")
-    note = {"note_id": str(uuid.uuid4()), "project_id": project_id, "question": question.strip(), "note_text": note_text.strip(), "citations": citations, "created_by": created_by, "created_at": _now()}
+    note: dict[str, Any] = {"note_id": str(uuid.uuid4()), "project_id": project_id, "question": question.strip(), "note_text": note_text.strip(), "citations": citations, "created_by": created_by, "created_at": _now()}
     conn.execute("INSERT INTO project_notes (note_id, project_id, question, note_text, citations, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", (note["note_id"], project_id, note["question"], note["note_text"], json.dumps(citations), created_by, note["created_at"]))
     audit.record(conn, project_id, "note_saved", "note", note["note_id"], created_by, {"question": note["question"], "citation_count": len(citations)})
     conn.commit()
