@@ -11,6 +11,8 @@ from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any
 
+from biolab.titles import plain_title
+
 
 def project_notebook(report: dict[str, Any], query_history: list[dict[str, Any]], notes: list[dict[str, Any]], audit_status: dict[str, Any]) -> bytes:
     """Build a portable, citation-preserving Jupyter notebook for a project."""
@@ -23,7 +25,7 @@ def project_notebook(report: dict[str, Any], query_history: list[dict[str, Any]]
     context = "\n".join(f"**{label}:** {value}" for label, value in context_fields if str(value).strip())
     context = context or "No research context saved."
     papers = "\n".join(
-        f"- **{paper.get('snapshot', {}).get('title') or paper.get('external_id', '')}** "
+        f"- **{plain_title(paper.get('snapshot', {}).get('title') or paper.get('external_id', ''))}** "
         f"({paper.get('source', '')}:{paper.get('external_id', '')})"
         for paper in report.get("papers", [])
     ) or "- No selected papers."
@@ -118,7 +120,7 @@ def cited_notes_markdown(report: dict[str, Any], notes: list[dict[str, Any]], qu
     ]
     for paper in report.get("papers", []):
         snapshot = paper.get("snapshot", {})
-        title = snapshot.get("title") or paper.get("external_id", "Untitled paper")
+        title = plain_title(snapshot.get("title") or paper.get("external_id", "Untitled paper"))
         lines.append(f"- **{title}** — `{paper.get('source', '')}:{paper.get('external_id', '')}`")
     if not report.get("papers"):
         lines.append("- No selected papers.")

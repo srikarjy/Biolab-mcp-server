@@ -2,6 +2,7 @@
 
 import pytest
 from biolab import europepmc_client, fulltext, rag, retrieval_log
+from biolab.titles import plain_title
 from biolab.web import create_app
 from starlette.testclient import TestClient
 
@@ -176,3 +177,12 @@ def test_graph_review_data_names_the_extractor_and_counts_accepted(anonymous, mo
 
     assert deferred[0]["extractor_version"] == ""
     assert (before["accepted_nodes"], after["accepted_nodes"], after["accepted_edges"]) == (0, 1, 0)
+
+
+@pytest.mark.parametrize("stored", ["EGFR &lt;sup&gt;C797S&lt;/sup&gt; inhibitor", "EGFR <i>C797S</i> inhibitor"])
+def test_titles_are_shown_without_formatting_tags(stored):
+    assert plain_title(stored) == "EGFR C797S inhibitor"
+
+
+def test_titles_keep_comparisons_that_are_not_tags():
+    assert plain_title("Response when p < 0.05 &amp; n > 3") == "Response when p < 0.05 &amp; n > 3"

@@ -404,8 +404,8 @@ _KEYWORD_LIST = re.compile(r"^key ?words?\b", re.IGNORECASE)
 
 def _sentences(text: str) -> list[str]:
     sentences: list[str] = []
-    for piece in re.split(r"(?<=[.!?])\s+", text):
-        piece = piece.strip()
+    for raw_piece in re.split(r"(?<=[.!?])\s+", text):
+        piece = raw_piece.strip()
         if not piece:
             continue
         if sentences and _ABBREVIATION_END.search(sentences[-1]):

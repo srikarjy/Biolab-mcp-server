@@ -300,9 +300,9 @@ def list_proposals(conn: Any, project_id: str, *, owner_id: str, status: str | N
 def _review_context(conn: Any, proposal: dict[str, Any]) -> dict[str, Any]:
     """What a reviewer needs to read: one supporting sentence and an edge's endpoint names."""
     evidence = conn.execute(
-        "SELECT excerpt FROM graph_provenance WHERE proposal_id = ? ORDER BY created_at LIMIT 1", (proposal["proposal_id"],),
+        "SELECT excerpt, extractor_version FROM graph_provenance WHERE proposal_id = ? ORDER BY created_at LIMIT 1", (proposal["proposal_id"],),
     ).fetchone()
-    context: dict[str, Any] = {"evidence": evidence[0] if evidence else ""}
+    context: dict[str, Any] = {"evidence": evidence[0] if evidence else "", "extractor_version": evidence[1] if evidence else ""}
     if proposal["proposal_type"] == "edge":
         context["awaiting_entities"] = []
     for end in ("subject", "object"):
@@ -434,6 +434,11 @@ def stats(conn: Any, project_id: str, *, owner_id: str) -> dict[str, Any]:
     for table in ("graph_nodes", "graph_edges", "graph_proposals"):
         counts[table] = conn.execute(f"SELECT COUNT(*) FROM {table} WHERE project_id = ?", (project_id,)).fetchone()[0]
     counts["pending_proposals"] = conn.execute("SELECT COUNT(*) FROM graph_proposals WHERE project_id = ? AND status = 'pending'", (project_id,)).fetchone()[0]
+    # graph_nodes and graph_edges include entries still awaiting review.
+    for table in ("graph_nodes", "graph_edges"):
+        counts[f"accepted_{table[len('graph_'):]}"] = conn.execute(
+            f"SELECT COUNT(*) FROM {table} WHERE project_id = ? AND status IN ('accepted', 'edited')", (project_id,),
+        ).fetchone()[0]
     counts["accepted_fingerprint"] = accepted_fingerprint(conn, project_id, owner_id=owner_id)
     return counts
 
