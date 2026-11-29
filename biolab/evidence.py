@@ -6,7 +6,7 @@ module instead of reimplementing connector orchestration and audit logging.
 
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -104,13 +104,17 @@ def search_source(
 ) -> list[dict]:
     """Search one source and persist every returned item before returning it."""
     _validate(query, agent_id, max_results)
+    connector = _connector(source)
+    items = connector.search(query, max_results)
+    return _store_results(conn, query, agent_id, items, connector.to_retrieval_input)
 
+
+def _connector(source: str) -> Connector:
     connector = CONNECTORS.get(source)
     if connector is None:
         supported = ", ".join(SUPPORTED_SOURCES)
         raise ValueError(f"unsupported source {source!r}; choose from: {supported}")
-    items = connector.search(query, max_results)
-    return _store_results(conn, query, agent_id, items, connector.to_retrieval_input)
+    return connector
 
 
 def search_evidence(
@@ -125,9 +129,7 @@ def search_evidence(
     A source outage does not erase successful, already-audited results from other
     sources. Partial failure is always visible in the returned ``errors`` object.
     """
-    _validate(query, agent_id, max_results)
-    if not sources:
-        raise ValueError("at least one source is required")
+    _validate_search(query, agent_id, sources, max_results)
 
     results: dict[str, list[dict]] = {}
     errors: dict[str, str] = {}
@@ -137,6 +139,44 @@ def search_evidence(
         except Exception as exc:
             errors[source] = str(exc)
 
+    return _summary(query, agent_id, results, errors)
+
+
+async def search_evidence_offloaded(
+    conn: Any,
+    query: str,
+    agent_id: str,
+    sources: list[str] | tuple[str, ...],
+    max_results: int,
+    offload: Callable[..., Awaitable[Any]],
+) -> dict:
+    """``search_evidence`` for async servers: only the provider request is offloaded.
+
+    ``offload`` runs a blocking function off the event loop. Every database
+    statement stays on the caller's thread, so ledger writes never interleave.
+    """
+    _validate_search(query, agent_id, sources, max_results)
+
+    results: dict[str, list[dict]] = {}
+    errors: dict[str, str] = {}
+    for source in dict.fromkeys(sources):
+        try:
+            connector = _connector(source)
+            items = await offload(connector.search, query, max_results)
+            results[source] = _store_results(conn, query, agent_id, items, connector.to_retrieval_input)
+        except Exception as exc:
+            errors[source] = str(exc)
+
+    return _summary(query, agent_id, results, errors)
+
+
+def _validate_search(query: str, agent_id: str, sources: list[str] | tuple[str, ...], max_results: int) -> None:
+    _validate(query, agent_id, max_results)
+    if not sources:
+        raise ValueError("at least one source is required")
+
+
+def _summary(query: str, agent_id: str, results: dict[str, list[dict]], errors: dict[str, str]) -> dict:
     return {
         "query_echo": query,
         "agent_id": agent_id,

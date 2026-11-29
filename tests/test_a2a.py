@@ -5,7 +5,7 @@ from biolab.web import create_app
 from starlette.testclient import TestClient
 
 
-def _fake_search(_conn, query, agent_id, sources, max_results):
+async def _fake_search(_conn, query, agent_id, sources, max_results, offload):
     return {
         "query_echo": query,
         "agent_id": agent_id,
@@ -17,7 +17,7 @@ def _fake_search(_conn, query, agent_id, sources, max_results):
 
 
 def test_agent_card_and_a2a_search(monkeypatch, tmp_path):
-    monkeypatch.setattr(evidence, "search_evidence", _fake_search)
+    monkeypatch.setattr(evidence, "search_evidence_offloaded", _fake_search)
     with TestClient(create_app(tmp_path / "a2a.db", require_auth=False)) as client:
         card = client.get("/.well-known/agent-card.json")
         response = client.post(

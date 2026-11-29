@@ -304,13 +304,13 @@ def test_project_rag_end_to_end_selection_review_answer_cache_and_audit(monkeypa
 def test_search_api_uses_shared_service(monkeypatch, tmp_path):
     captured = {}
 
-    def fake_search(conn, query, agent_id, sources, max_results):
+    async def fake_search(conn, query, agent_id, sources, max_results, offload):
         captured.update(
             query=query, agent_id=agent_id, sources=sources, max_results=max_results
         )
         return {"query_echo": query, "sources": {}, "errors": {}, "retrieval_count": 0}
 
-    monkeypatch.setattr(evidence, "search_evidence", fake_search)
+    monkeypatch.setattr(evidence, "search_evidence_offloaded", fake_search)
     with TestClient(create_app(tmp_path / "web.db", require_auth=False)) as client:
         response = client.post(
             "/v1/evidence/search",
@@ -509,11 +509,11 @@ def test_required_api_key_and_identity_binding(monkeypatch, tmp_path):
     app = create_app(tmp_path / "auth.db", require_auth=True)
     captured = {}
 
-    def fake_search(conn, query, agent_id, sources, max_results):
+    async def fake_search(conn, query, agent_id, sources, max_results, offload):
         captured["agent_id"] = agent_id
         return {"query_echo": query, "sources": {}, "errors": {}, "retrieval_count": 0}
 
-    monkeypatch.setattr(evidence, "search_evidence", fake_search)
+    monkeypatch.setattr(evidence, "search_evidence_offloaded", fake_search)
     with TestClient(app) as client:
         raw_key = auth.create_api_key(app.state.conn, "scientist", "scientist:alice")
         dashboard = client.get("/")

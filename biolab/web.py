@@ -872,12 +872,13 @@ async def search(request: Request) -> JSONResponse:
         if not isinstance(payload, dict):
             return JSONResponse({"error": "request body must be a JSON object"}, status_code=400)
         agent_id = auth.bind_agent_id(str(payload.get("agent_id", "api:user")), request)
-        result = evidence.search_evidence(
+        result = await evidence.search_evidence_offloaded(
             request.app.state.conn,
             query=str(payload.get("query", "")),
             agent_id=agent_id,
             sources=payload.get("sources", list(evidence.SUPPORTED_SOURCES)),
             max_results=int(payload.get("max_results", 5)),
+            offload=run_in_threadpool,
         )
     except (TypeError, ValueError, json.JSONDecodeError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)

@@ -13,6 +13,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -267,10 +268,11 @@ async def rpc_endpoint(request: Request) -> JSONResponse:  # noqa: PLR0911, PLR0
         result = _derived_operation(request, metadata)
         if result is None:
             sources, max_results = _search_options(params, message)
-            result = evidence_service.search_evidence(
+            result = await evidence_service.search_evidence_offloaded(
                 request.app.state.conn, query=query,
                 agent_id=f"a2a:{auth.current_identity.get()}",
                 sources=sources, max_results=max_results,
+                offload=run_in_threadpool,
             )
     except (TypeError, ValueError) as exc:
         return _rpc_error(request_id, -32602, str(exc))
