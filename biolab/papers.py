@@ -30,12 +30,14 @@ def full_paper(conn: Any, project_id: str, retrieval_id: str) -> dict[str, str] 
 
 def render_answer(conn: Any, project_id: str, question: str, result: dict[str, Any]) -> str:
     """Markdown for one grounded answer with every quoted passage traceable."""
+    # Number each sentence the way the project page does, so it can be traced below.
+    numbered = [f"{span.get('text', '')} [{number}]" for number, span in enumerate(result.get("answer_spans", []), start=1)]
     lines = [
         "# Biolab answer", "",
         f"**Question:** {question}", "",
         f"**Generated:** {datetime.now(UTC).isoformat()}", "",
         "## Answer", "",
-        str(result.get("answer", "")), "",
+        "\n\n".join(numbered) or str(result.get("answer", "")), "",
         "_Extractive answer: sentences quoted from reviewed passages. This is not scientific validation._", "",
         "## Cited passages", "",
     ]

@@ -1,3 +1,6 @@
+import sys
+import types
+
 import pytest
 from biolab import embedding_client, rag
 
@@ -151,3 +154,27 @@ def test_local_embedding_configuration_uses_small_model_defaults(monkeypatch):
     assert embedding_client.configured() is True
     assert embedding_client.dimension() == 384
     assert embedding_client.model_name() == "BAAI/bge-small-en-v1.5"
+
+
+def test_unreachable_vector_database_is_reported_without_the_connection_string(monkeypatch):
+    class DriverError(Exception):
+        pass
+
+    def refuse(dsn):
+        raise DriverError(f"connection to {dsn} refused")
+
+    monkeypatch.setitem(sys.modules, "psycopg", types.SimpleNamespace(connect=refuse, Error=DriverError))
+    with pytest.raises(rag.VectorStoreUnavailable, match="vector database is unavailable") as raised:
+        rag.PgVectorStore("postgresql://user:hunter2@db.invalid/x", dimension=8)
+
+    assert "hunter2" not in str(raised.value)
+
+
+def test_accepting_during_a_vector_outage_says_unavailable_not_disabled(monkeypatch):
+    def down():
+        raise rag.VectorStoreUnavailable("vector database is unavailable")
+
+    monkeypatch.setattr(rag.embedding_client, "configured", lambda: True)
+    monkeypatch.setattr(rag, "PgVectorStore", down)
+
+    assert rag.index_parser_blocks("p", "d", "r", [])["status"] == "unavailable"
