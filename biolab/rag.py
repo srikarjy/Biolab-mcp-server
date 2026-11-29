@@ -81,6 +81,10 @@ def _normalize_dsn(dsn: str | None) -> str | None:
 _schema_lock = threading.Lock()
 
 
+class VectorStoreUnavailable(RuntimeError):
+    """The configured vector database could not be reached."""
+
+
 class PgVectorStore:
     """Small pgvector adapter; construction fails clearly when not configured."""
 
@@ -96,7 +100,12 @@ class PgVectorStore:
             import psycopg
         except ImportError as exc:
             raise RuntimeError("pgvector storage requires: pip install 'biolab-mcp[pgvector]'") from exc
-        self.conn = psycopg.connect(self.dsn)
+        try:
+            self.conn = psycopg.connect(self.dsn)
+        except psycopg.Error:
+            # The driver's message can contain the connection string, so drop it.
+            raise VectorStoreUnavailable("vector database is unavailable") from None
+
     def ensure_schema(self) -> None:
         with _schema_lock:
             self._ensure_schema()
@@ -304,6 +313,8 @@ def index_parser_blocks(project_id: str, document_id: str, parser_run_id: str, b
     ]
     try:
         count = PgVectorStore().upsert_parser_blocks(project_id, document_id, parser_run_id, eligible_blocks)
+    except VectorStoreUnavailable as exc:
+        return {"status": "unavailable", "reason": str(exc), "indexed_blocks": 0}
     except RuntimeError as exc:
         return {"status": "disabled", "reason": str(exc), "indexed_blocks": 0}
     except Exception as exc:

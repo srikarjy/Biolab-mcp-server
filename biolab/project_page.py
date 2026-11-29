@@ -138,8 +138,10 @@ function paperRow(row) {
   if (!row.runs.length) actions = '<button type="button" data-parse="' + key + '">Parse</button>';
   else {
     actions = '<button type="button" class="' + (isReady(row) ? 'secondary' : '') + '" data-toggle="' + key + '" aria-expanded="' + openReviews.has(row.key) + '">' + (openReviews.has(row.key) ? 'Close review' : 'Review') + '</button>';
-    if (full) actions += '<details class="menu"><summary class="button">Download ▾</summary><div><button type="button" class="secondary" data-full="' + key + '" data-format="txt">Full paper (.txt)</button><button type="button" class="secondary" data-full="' + key + '" data-format="xml">Full paper (XML)</button></div></details>';
-    else if (paper) actions += '<button type="button" class="secondary" data-retry="' + key + '">Try full text</button>';
+    if (!full && paper) actions += '<button type="button" class="secondary" data-retry="' + key + '">Try full text</button>';
+    const files = (full ? '<button type="button" class="secondary" data-full="' + key + '" data-format="txt">Full paper (.txt)</button><button type="button" class="secondary" data-full="' + key + '" data-format="xml">Full paper (XML)</button>' : '')
+      + row.runs.map(run => '<button type="button" class="secondary" data-json="' + esc(run.parser_run_id) + '">Parsed passages (JSON)' + (row.runs.length > 1 ? ' · ' + levelOf(run).toLowerCase() : '') + '</button>').join('');
+    actions += '<details class="menu"><summary class="button">Download ▾</summary><div>' + files + '</div></details>';
   }
   const link = row.runs.length && !full && doi ? ' · <a href="https://doi.org/' + esc(enc(doi)) + '" target="_blank" rel="noreferrer">Publisher page</a>' : '';
   return '<article class="item" data-row="' + key + '"><div class="row"><span class="pick">' + box + '</span><div class="name"><strong>' + esc(row.title) + '</strong><span class="meta">' + esc(facts) + link + '</span></div><span class="state">' + stateBadge(row) + '</span><div class="do">' + actions + '</div></div>' + (openReviews.has(row.key) ? '<div class="panel">Loading passages…</div>' : '') + '</article>';
@@ -306,6 +308,7 @@ document.addEventListener('click', async event => {
     else if (button.id === 'use-key') { try { sessionStorage.setItem('biolab-api-key', $('api-key').value.trim()); } catch (e) {} await load(); }
     else if (data.toggle) { openReviews.has(data.toggle) ? openReviews.delete(data.toggle) : openReviews.add(data.toggle); await refresh(); }
     else if (data.retry) { const run = await parseOne(data.retry); await refresh(); say(run.content_level === 'full_text' ? 'Full text parsed.' : 'Open-access full text is still not available for this paper.'); }
+    else if (data.json) { const menu = button.closest('details'); if (menu) menu.open = false; await download('/v1/parser/runs/' + enc(data.json) + '/download', {}, 'paper.parsed.json'); }
     else if (data.full) { const menu = button.closest('details'); if (menu) menu.open = false; await download(base + '/retrievals/' + enc(data.full) + '/fulltext?format=' + enc(data.format), {}, 'paper.' + data.format); }
     else if (data.accept) { say('Indexing passages…'); const result = await post('/v1/parser/runs/' + enc(data.accept) + '/accept', {}); await refresh(); result.accepted_blocks ? say('Accepted and indexed ' + result.accepted_blocks + ' passages.') : say(indexProblem(result.vector_status), true); keepDisabled = true; }
     else if (data.review) { const result = await post('/v1/parser/runs/' + enc(data.runId) + '/blocks/' + enc(data.block) + '/review', {review_state: data.review}); await refresh(); result.review_state === data.review ? say('Passage ' + data.review + '.') : say(indexProblem(result.vector_status || {}), true); keepDisabled = true; }

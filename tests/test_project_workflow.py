@@ -277,3 +277,41 @@ def test_changing_the_answer_rule_does_not_serve_answers_cached_under_the_old_on
 
     assert same_rule["cached"] is True and same_rule["grounded"] is old["grounded"] is True
     assert new_rule["cached"] is False and new_rule["grounded"] is False
+
+
+def test_downloaded_answer_numbers_each_sentence_like_the_page(app, monkeypatch):
+    monkeypatch.setattr(fulltext, "_get", open_access)
+    monkeypatch.setattr(rag, "index_parser_blocks", lambda *a: {"status": "active", "indexed_blocks": len(a[3])})
+    with TestClient(app) as client:
+        project = make_project(client, "A")
+        run = select_and_parse(client, project, make_paper(app).retrieval_id).json()
+        client.post(f"/v1/parser/runs/{run['parser_run_id']}/accept")
+        blocks = run["blocks"][:2]
+        citations = [{"block_id": b["block_id"], "parser_run_id": run["parser_run_id"], "content_hash": b["content_hash"], "section_name": b["section_name"], "page_number": b["page_number"]} for b in blocks]
+        spans = [{"text": b["text"], "citation": c} for b, c in zip(blocks, citations, strict=True)]
+        result = {
+            "status": "active", "grounded": True, "answer": " ".join(b["text"] for b in blocks), "answer_spans": spans, "citations": citations,
+            "chunks": [{"block_id": b["block_id"], "chunk_text": b["text"], "citation": c} for b, c in zip(blocks, citations, strict=True)],
+        }
+        monkeypatch.setattr(rag, "answer_parser_context", lambda *a: result)
+        response = client.post(f"/v1/projects/{project}/rag/answer/export", json={"question": "Findings?"})
+
+    assert response.status_code == 200, response.text
+    answer = response.text.split("## Answer")[1].split("## Cited passages")[0]
+    assert f"{blocks[0]['text']} [1]" in answer and f"{blocks[1]['text']} [2]" in answer
+
+
+def test_excluding_a_passage_during_a_vector_outage_says_so(app, monkeypatch):
+    def down(block_id):
+        raise rag.VectorStoreUnavailable("vector database is unavailable")
+
+    monkeypatch.setattr(fulltext, "_get", open_access)
+    monkeypatch.setattr(rag, "flush_parser_block", down)
+    with TestClient(app) as client:
+        project = make_project(client, "A")
+        run = select_and_parse(client, project, make_paper(app).retrieval_id).json()
+        block = run["blocks"][0]["block_id"]
+        response = client.post(f"/v1/parser/runs/{run['parser_run_id']}/blocks/{block}/review", json={"review_state": "excluded"})
+
+    assert response.status_code == 503
+    assert response.json()["error"] == "vector database is unavailable"
