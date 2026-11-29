@@ -5,7 +5,8 @@ import io
 import zipfile
 
 from biolab import auth, evidence, rag, retrieval_log
-from biolab.web import create_app
+from biolab.project_page import PROJECT_PAGE_HTML
+from biolab.web import DASHBOARD_HTML, create_app
 from starlette.testclient import TestClient
 
 
@@ -29,6 +30,20 @@ def test_dashboard_and_health(tmp_path):
     assert metrics.json()["counts"]["retrievals"] == 0
     assert storage.json()["metadata"]["backend"] == "sqlite"
     assert storage.json()["metadata"]["durable"] is False
+
+
+def test_main_page_only_searches_ranks_selects_and_creates_a_project(tmp_path):
+    with TestClient(create_app(tmp_path / "main.db", require_auth=False)) as client:
+        page = client.get("/").text
+
+    for element in ("search-form", "ranking-results", "selection-bar", "project-form", "open-project", "all-records"):
+        assert f'id="{element}"' in page
+    # Ranking every preserved record keeps each one selectable from the ranked list.
+    assert "requested_limit: Math.min(records.length, 50)" in page
+    # A second way of "choosing" papers left new projects empty; project tools belong on the project page.
+    for removed in ("data-review-state", "save-reviewed", "project-picker", "generate-insights", "insight-section",
+                    "flush-parser", "project-detail", "data-rag-query", "(required)"):
+        assert removed not in page
 
 
 def test_huggingface_parser_api_persists_and_flushes(monkeypatch, tmp_path):
@@ -631,3 +646,14 @@ def test_authenticated_caller_cannot_attach_another_callers_retrieval(tmp_path):
         )
 
     assert response.status_code == 404
+
+
+def test_main_page_links_each_paper_to_its_source():
+    assert "https://pubmed.ncbi.nlm.nih.gov/" in DASHBOARD_HTML
+    assert "https://doi.org/" in DASHBOARD_HTML
+    assert r"/^https?:\/\//i.test(link)" in DASHBOARD_HTML
+
+
+def test_project_page_offers_the_parsed_passages_download():
+    assert "data-json" in PROJECT_PAGE_HTML
+    assert "Parsed passages (JSON)" in PROJECT_PAGE_HTML

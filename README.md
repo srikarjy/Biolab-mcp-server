@@ -30,14 +30,15 @@ Live demo: [biolab-a2a.vercel.app](https://biolab-a2a.vercel.app/)
 3. Parse a selected paper into page-aware blocks.
 4. Review blocks and index accepted blocks in pgvector.
 5. Search the project RAG and save notes with citations.
-6. Download the parsed paper JSON.
+6. Download the full open-access paper, one answer with its sources, or the
+   parsed passages as JSON.
 7. Audit the selected project's hash-chained history.
 
 The browser has two main pages:
 
-- `/` — dashboard for projects, search, and evidence.
-- `/projects/<project_id>` — one project’s papers, parser runs, RAG search,
-  notes, and downloads.
+- `/` — search, ranked results, paper selection, and project creation.
+- `/projects/<project_id>` — one project’s papers, parsing and review,
+  questions and notes, knowledge graph, history, and downloads.
 
 ## Install
 
@@ -80,9 +81,9 @@ Search for papers:
 biolab search "BRCA1 pancreatic cancer" --max 5
 ```
 
-Or use the dashboard to create a project and select a retrieved paper. The
-project page then lets you parse it, review blocks, search the RAG, save notes,
-and download the parsed JSON.
+Or search on the main page, select papers, and create a project. The project
+page then lets you parse them, review passages, ask questions, save notes, and
+download papers, answers, or parsed passages.
 
 Useful REST routes:
 
@@ -105,20 +106,18 @@ parser endpoint.
 
 ## Paper-to-RAG workflow
 
-After searching, accept the papers you want and choose a project in the project
-picker. The selected papers appear on that project's second page. There you can
-select one or more papers, parse them, review their blocks, accept only useful
-blocks for RAG, and query the resulting paper-specific index.
+The main page searches, ranks the results, and lets you select papers from the
+ranked list. Name a new project (or pick an existing one) and the selected
+papers appear on its project page. There you can parse them, review their
+blocks, accept only useful blocks for RAG, and query the resulting
+paper-specific index.
 
 The project page stores exact questions and successful RAG results in a small
 project-scoped cache. Repeating the same question with the same sections and
 result limit returns the cached evidence and is marked `cached: true`.
 
-`Generate grounded insights` is for the older evidence-ranking workflow: it
-extracts citation-backed claims from preserved retrievals. `Save accepted
-papers to project` saves reviewed ranking candidates into the selected project;
-it is separate from the project-page parser/RAG flow. The project picker now
-makes that destination explicit.
+Ranking review states, saving reviewed candidates and grounded insights are
+available through the REST API and MCP tools, not the web pages.
 
 The architecture is:
 
@@ -255,8 +254,8 @@ biolab web --allow-anonymous
 The retrieval log is hash-chained for tamper evidence. It is not an immutable
 ledger and does not replace backups, access control, or scientific review.
 
-Each project also has a separate **Audit project history** action. It verifies
-and displays project events such as paper selection, parsing, parser review,
+Each project page also has a **History** tab with **Verify project audit**. It
+verifies and displays project events such as paper selection, parsing, parser review,
 RAG queries, index rebuilds, and saved notes.
 
 To detect truncation or rewriting across a backup, create a signed checkpoint

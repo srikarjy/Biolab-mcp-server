@@ -170,633 +170,283 @@ DASHBOARD_HTML = r"""<!doctype html>
   <title>Biolab Evidence Workspace</title>
   <style>
     :root { --ink: #10212b; --muted: #61747d; --line: #d9e4e5; --paper: #f7faf8;
-      --card: #fff; --teal: #087f78; --teal-dark: #075e5a; --lime: #d8f36a;
+      --card: #fff; --teal: #087f78; --teal-dark: #075e5a;
       color: var(--ink); background: var(--paper); font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; background: radial-gradient(circle at 90% 0%, #dff7e7 0, transparent 30rem), var(--paper); }
-    .shell { width: min(1180px, calc(100% - 40px)); margin: 0 auto; padding: 28px 0 64px; }
-    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 70px; }
-    .brand { display: flex; align-items: center; gap: .7rem; font-weight: 800; letter-spacing: -.02em; }
-    .mark { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; color: #fff; background: var(--teal); font-size: .9rem; }
-    .toplink { color: var(--muted); font-size: .85rem; }
-    .eyebrow { margin: 0 0 12px; color: var(--teal); font-size: .74rem; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
-    h1 { max-width: 760px; margin: 0; font-size: clamp(2.6rem, 6vw, 5.3rem); line-height: .98; letter-spacing: -.065em; }
-    .lede { max-width: 660px; margin: 22px 0 0; color: var(--muted); font-size: 1.08rem; line-height: 1.65; }
-    .signals { display: flex; flex-wrap: wrap; gap: .55rem; margin: 24px 0 42px; }
-    .signal { display: inline-flex; align-items: center; gap: .45rem; padding: .48rem .72rem; border: 1px solid var(--line); border-radius: 999px; background: #ffffffb8; color: #36515a; font-size: .78rem; font-weight: 700; }
-    .dot { width: 7px; height: 7px; border-radius: 50%; background: #1aaf75; }
-    .workspace { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(280px, .65fr); gap: 18px; align-items: start; }
-    .panel { border: 1px solid var(--line); border-radius: 22px; background: var(--card); box-shadow: 0 18px 50px #174d3d0d; }
-    .main-panel { padding: clamp(20px, 4vw, 36px); }
-    .side-panel { padding: 22px; }
-    .panel-head { display: flex; align-items: start; justify-content: space-between; gap: 1rem; margin-bottom: 22px; }
-    h2 { margin: 0; font-size: 1.18rem; letter-spacing: -.025em; }
-    h3 { margin: 0 0 .55rem; font-size: 1rem; letter-spacing: -.01em; }
-    .kicker { margin: 6px 0 0; color: var(--muted); font-size: .83rem; line-height: 1.45; }
-    form { display: grid; gap: 16px; }
-    label { display: grid; gap: 8px; color: #38525b; font-size: .78rem; font-weight: 800; letter-spacing: .01em; }
-    input, button { min-height: 46px; padding: .75rem .9rem; border: 1px solid var(--line); border-radius: 12px; font: inherit; }
-    input { width: 100%; color: var(--ink); background: #fbfdfc; outline: none; }
-    input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px #087f7820; }
-    button { cursor: pointer; color: #fff; background: var(--teal); border-color: var(--teal); font-weight: 800; transition: transform .15s ease, background .15s ease; }
-    button:hover { transform: translateY(-1px); background: var(--teal-dark); }
+    body { margin: 0; min-height: 100vh; background: var(--paper); }
+    .shell { width: min(880px, calc(100% - 32px)); margin: 0 auto; padding: 22px 0 190px; }
+    .topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+    .brand { font-weight: 800; }
+    h1 { margin: 28px 0 6px; font-size: 1.7rem; letter-spacing: -.03em; }
+    h2 { margin: 30px 0 4px; font-size: 1.15rem; }
+    h3 { margin: 0 0 6px; font-size: .98rem; line-height: 1.4; }
+    .muted { color: var(--muted); font-size: .82rem; line-height: 1.5; margin: 0; }
+    input, select, button { min-height: 42px; padding: .6rem .8rem; border: 1px solid var(--line); border-radius: 10px; font: inherit; font-size: .88rem; background: #fff; color: var(--ink); }
+    input:focus, select:focus { outline: 2px solid var(--teal); outline-offset: 1px; }
+    button { cursor: pointer; color: #fff; background: var(--teal); border-color: var(--teal); font-weight: 700; }
+    button:hover { background: var(--teal-dark); }
     button.secondary { color: var(--teal-dark); background: #edf8f0; border-color: #cde9d6; }
-    button:disabled { cursor: wait; opacity: .65; transform: none; }
-    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-    .search-button { width: 100%; margin-top: 3px; }
-    .note { margin: 18px 0 0; padding: 12px 14px; border-left: 3px solid var(--lime); color: #536970; background: #f7faee; font-size: .78rem; line-height: 1.5; }
-    .stack { display: grid; gap: 18px; }
-    .status { display: flex; align-items: center; gap: 10px; padding: 13px 14px; border-radius: 14px; background: #f1faf3; color: #236a48; font-size: .83rem; line-height: 1.35; }
-    .status.bad { background: #fff2ef; color: #9b4539; }
-    .mini-form { gap: 10px; }
-    .project-list { display: grid; gap: 9px; margin: 16px 0 0; padding: 0; list-style: none; }
-    .project-item { width: 100%; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; color: var(--ink); background: #fbfdfc; text-align: left; }
-    button.project-item { min-height: 0; color: var(--ink); background: #fbfdfc; border-color: var(--line); font-size: .84rem; }
-    button.project-item:hover { color: var(--teal-dark); background: #f1faf3; border-color: #b9ddc6; }
-    .project-item code { display: block; margin-top: 4px; color: var(--muted); font-size: .68rem; }
-    .project-detail { margin-top: 12px; padding: 12px; border-radius: 12px; color: #536970; background: #f7faf8; font-size: .76rem; line-height: 1.5; }
-    .project-detail strong { color: var(--ink); }
-    .project-detail a { color: var(--teal-dark); font-weight: 800; }
-    .project-detail hr { margin: 14px 0; border: 0; border-top: 1px solid var(--line); }
-    .paper-list, .rag-results, .saved-notes { display: grid; gap: 8px; margin-top: 10px; }
-    .paper-card, .rag-chunk, .saved-note { padding: 9px; border: 1px solid var(--line); border-radius: 9px; background: #fff; font-size: .72rem; line-height: 1.4; }
-    .paper-card button, .rag-query button { min-height: 28px; padding: .3rem .5rem; font-size: .66rem; }
-    .rag-query { display: grid; gap: 7px; margin-top: 10px; }
-    .rag-query input { min-height: 34px; padding: .5rem; font-size: .72rem; }
-    .parser-run { margin-top: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
-    .parser-run-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
-    .parser-run-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    .parser-run-actions button { min-height: 30px; padding: .35rem .55rem; font-size: .68rem; }
-    .parser-block { margin-top: 8px; padding: 8px; border-radius: 8px; background: #f7faf8; font-size: .72rem; line-height: 1.4; }
-    .parser-block-actions { display: flex; gap: 5px; margin-top: 6px; }
-    .parser-block-actions button { min-height: 26px; padding: .25rem .45rem; font-size: .65rem; }
-    .results-section { margin-top: 44px; }
-    .results-head { display: flex; align-items: end; justify-content: space-between; gap: 1rem; margin-bottom: 16px; }
-    .summary { margin: 5px 0 0; color: var(--muted); font-size: .83rem; }
-    .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-    .evidence-card { padding: 19px; border: 1px solid var(--line); border-radius: 17px; background: #fff; }
-    .card-meta { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 15px; }
-    .badge { display: inline-block; padding: .3rem .52rem; border-radius: 999px; color: var(--teal-dark); background: #dff4e6; font-size: .68rem; font-weight: 850; letter-spacing: .04em; text-transform: uppercase; }
-    .record-id { color: var(--muted); font-size: .69rem; }
-    .evidence-card p { margin: 0 0 12px; color: #5b7077; font-size: .8rem; line-height: 1.5; }
-    .evidence-card a { color: var(--teal-dark); font-size: .8rem; font-weight: 800; text-decoration: none; }
-    .ranking-section { margin-top: 26px; padding-top: 26px; border-top: 1px solid var(--line); }
-    .ranking-cards { display: grid; gap: 12px; }
-    .ranking-card { padding: 17px; border: 1px solid #cfe2d7; border-radius: 16px; background: #fbfefc; }
-    .ranking-card .card-meta { margin-bottom: 10px; }
-    .rank-score { color: var(--teal-dark); font-size: .78rem; font-weight: 850; }
-    .score-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 12px 0; }
-    .score-cell { padding: 7px; border-radius: 8px; color: #536970; background: #f0f7f2; font-size: .66rem; }
-    .score-cell strong { display: block; color: var(--ink); font-size: .76rem; }
-    .reason-line { margin: 9px 0; color: #536970; font-size: .76rem; line-height: 1.45; }
-    .review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 12px; }
-    .review-actions button { min-height: 34px; padding: .45rem .65rem; font-size: .7rem; }
-    .review-status { color: var(--teal-dark); font-size: .72rem; font-weight: 800; }
-    .insight-section { margin-top: 26px; padding: 18px; border: 1px solid #d8e4eb; border-radius: 16px; background: #fbfdff; }
-    .insight-card { padding: 13px 0; border-top: 1px solid #e5edf1; color: #405963; font-size: .82rem; line-height: 1.5; }
-    .insight-card:first-child { border-top: 0; }
-    .citation { display: inline-block; margin: 7px 5px 0 0; padding: 4px 7px; border-radius: 7px; color: var(--teal-dark); background: #e1f4e8; font-size: .69rem; font-weight: 800; }
-    .empty { grid-column: 1 / -1; padding: 28px; border: 1px dashed #bfd4cb; border-radius: 17px; color: var(--muted); background: #fbfdfb; text-align: center; }
-    code { overflow-wrap: anywhere; }
-    .muted { color: var(--muted); }
-    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
-    @media (max-width: 800px) { .topbar { margin-bottom: 45px; } .workspace { grid-template-columns: 1fr; } .cards { grid-template-columns: 1fr; } }
-    @media (max-width: 520px) { .shell { width: min(100% - 24px, 1180px); padding-top: 18px; } .row { grid-template-columns: 1fr; } h1 { font-size: 2.9rem; } .toplink { display: none; } }
+    button:disabled { cursor: default; opacity: .55; }
+    label { display: grid; gap: 6px; font-size: .8rem; font-weight: 700; }
+    .search-row { display: flex; gap: 8px; margin-top: 16px; }
+    .search-row input { flex: 1; min-width: 0; }
+    details { margin-top: 10px; }
+    summary { cursor: pointer; color: var(--muted); font-size: .82rem; }
+    .options { display: grid; grid-template-columns: 3fr 1fr; gap: 10px; margin-top: 10px; }
+    .cards { display: grid; gap: 10px; margin-top: 12px; }
+    .card { padding: 15px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); }
+    .card.selected { border-color: var(--teal); box-shadow: 0 0 0 1px var(--teal); }
+    .card-meta { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 8px; color: var(--muted); font-size: .76rem; }
+    .card-meta strong { color: var(--teal-dark); }
+    .card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 8px; }
+    .card-actions a { color: var(--teal-dark); font-size: .82rem; font-weight: 700; text-decoration: none; }
+    .why p { margin: 6px 0; color: var(--muted); font-size: .78rem; line-height: 1.5; }
+    .empty { padding: 22px; border: 1px dashed var(--line); border-radius: 14px; color: var(--muted); text-align: center; font-size: .85rem; }
+    #selection-bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 12px 16px; border-top: 1px solid var(--line); background: #fff; box-shadow: 0 -8px 30px #174d3d1a; }
+    #selection-bar[hidden] { display: none; }
+    .bar { width: min(880px, 100%); margin: 0 auto; display: grid; gap: 8px; }
+    .bar-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .bar-row input { flex: 1; min-width: 180px; }
+    #project-form { display: flex; flex: 1; flex-wrap: wrap; gap: 8px; margin: 0; }
+    #selected-details { flex: 1; min-width: 0; margin: 0; }
+    #selected-titles { max-height: 30vh; overflow-y: auto; margin: 6px 0 0; padding-left: 18px; font-size: .82rem; line-height: 1.5; }
+    #bar-error:empty { display: none; }
+    #bar-error { color: #9b4539; font-size: .82rem; }
+    footer { margin-top: 34px; padding-top: 14px; border-top: 1px solid var(--line); }
+    #audit.bad { color: #9b4539; }
+    @media (max-width: 560px) { .options { grid-template-columns: 1fr; } .search-row { flex-direction: column; } }
   </style>
 </head>
 <body>
   <main class="shell">
     <nav class="topbar" aria-label="Workspace navigation">
-      <div class="brand"><span class="mark" aria-hidden="true">B</span><span>biolab / evidence</span></div>
-      <span class="toplink">A traceable workspace for scientific questions</span>
+      <span class="brand">biolab</span>
+      <select id="open-project" aria-label="Open a project"><option value="">Open a project…</option></select>
     </nav>
-    <header>
-      <p class="eyebrow">Evidence workspace · v0.4</p>
-      <h1>Trace every scientific answer back to its source.</h1>
-      <p class="lede">Search trusted life-science sources, preserve the returned evidence, and keep an audit trail that a reviewer can inspect later.</p>
-      <div class="signals" aria-label="Workspace guarantees">
-        <span class="signal"><span class="dot"></span>Local-first</span>
-        <span class="signal"><span class="dot"></span>Hash-chained retrievals</span>
-        <span class="signal"><span class="dot"></span>Human review required</span>
+    <h1>Find papers</h1>
+    <p class="muted">Search, pick papers from the ranked list, then create a project from them.</p>
+    <form id="search-form">
+      <div class="search-row">
+        <input id="query" required aria-label="Scientific question" placeholder="e.g. KRAS variants in pancreatic cancer" autocomplete="off">
+        <button type="submit" id="search-button">Search</button>
       </div>
-    </header>
-    <div class="workspace">
-      <section class="panel main-panel" aria-labelledby="search-title">
-        <div class="panel-head">
-          <div><h2 id="search-title">Start an evidence pass</h2><p class="kicker">Ask one focused question. Biolab records what came back, from where, and when.</p></div>
-          <span class="badge">Step 01 / retrieve</span>
+      <details>
+        <summary>Search options</summary>
+        <div class="options">
+          <label for="sources">Sources<input id="sources" value="pubmed,europepmc,clinicaltrials,uniprot,opentargets"></label>
+          <label for="max-results">Results per source<input id="max-results" type="number" min="1" max="50" value="3"></label>
         </div>
-        <form id="search-form">
-          <label for="query">Scientific question
-            <input id="query" required placeholder="e.g. KRAS variants in pancreatic cancer" autocomplete="off">
-          </label>
-          <div class="row">
-            <label for="sources">Sources
-              <input id="sources" value="pubmed,europepmc,clinicaltrials,uniprot,opentargets">
-            </label>
-            <label for="max-results">Results per source
-              <input id="max-results" type="number" min="1" max="50" value="3">
-            </label>
-          </div>
-          <button class="search-button" type="submit"><span id="search-label">Search and preserve evidence</span></button>
-        </form>
-        <p class="note"><strong>Evidence boundary:</strong> retrieval is not validation. Use the preserved records to support a claim, then review the underlying source and context.</p>
-      </section>
-      <aside class="stack" aria-label="Workspace controls">
-        <section class="panel side-panel">
-          <div class="panel-head"><div><h2>Audit ledger</h2><p class="kicker">Integrity status for preserved retrievals.</p></div><span aria-hidden="true">◌</span></div>
-          <div id="audit" class="status">Checking chain…</div>
-          <button id="verify" class="secondary" type="button" style="width:100%; margin-top:12px">Verify hash chain</button>
-        </section>
-        <section class="panel side-panel">
-          <div class="panel-head"><div><h2>Projects</h2><p class="kicker">Group evidence for a reviewable question.</p></div><span aria-hidden="true">＋</span></div>
-          <form id="project-form" class="mini-form">
-            <label class="sr-only" for="project-name">New project name</label>
-            <input id="project-name" required placeholder="New project name">
-            <button type="submit">Create project</button>
-          </form>
-          <div id="selection" class="project-detail" role="status">No papers selected. Use “Select for project” on search results.</div>
-          <div class="mini-form"><label class="sr-only" for="add-target">Existing project</label>
-            <select id="add-target"><option value="">Add to existing project…</option></select>
-            <button id="add-selected" class="secondary" type="button" disabled>Add selected</button></div>
-          <ul id="projects" class="project-list"><li class="muted">Loading…</li></ul>
-          <div id="project-detail" class="project-detail" hidden></div>
-        </section>
-        <details class="panel side-panel">
-          <summary><strong>Remote API key</strong> <span class="muted">(required)</span></summary>
-          <p class="kicker">This deployment requires a key. It is stored only in this browser tab and sent as a Bearer header.</p>
-          <label class="sr-only" for="api-key">API key</label>
-          <input id="api-key" type="password" placeholder="blb_…" autocomplete="off">
-        </details>
-      </aside>
-    </div>
-    <section class="results-section" aria-labelledby="evidence-title">
-      <div class="results-head"><div><p class="eyebrow">Evidence ledger</p><h2 id="evidence-title">Preserved results</h2><p id="summary" class="summary">Ready for your first evidence pass.</p></div><span class="badge">Step 02 / inspect</span></div>
-      <div id="results" class="cards"><div class="empty">Your evidence ledger is empty. Run a focused search to create the first preserved record.</div></div>
-      <section id="ranking-section" class="ranking-section" hidden aria-labelledby="ranking-title">
-        <div class="results-head"><div><p class="eyebrow">Review queue</p><h2 id="ranking-title">Top-ranked papers</h2><p id="ranking-summary" class="summary">Ranking preserved results…</p></div><span class="badge">Step 03 / review</span></div>
-        <div id="ranking-results" class="ranking-cards"></div>
-        <label class="project-picker-label" for="project-picker">Project for accepted papers
-          <select id="project-picker"><option value="">Choose a project…</option></select>
-        </label>
-        <button id="generate-insights" class="secondary" type="button" style="margin-top:14px">Generate grounded insights</button>
-        <button id="save-reviewed" class="secondary" type="button" style="margin:14px 0 0 8px" disabled>Save accepted papers to project</button>
-      </section>
-      <section id="insight-section" class="insight-section" hidden aria-labelledby="insight-title">
-        <div class="results-head"><div><p class="eyebrow">Evidence-grounded inference</p><h2 id="insight-title">Extracted insights</h2><p id="insight-summary" class="summary"></p></div><span class="badge">Step 04 / cite</span></div>
-        <div id="insights" class="insight-cards"></div>
-        <button id="flush-parser" class="secondary" type="button" style="margin-top:12px">Flush temporary parser data</button>
-      </section>
+      </details>
+    </form>
+    <section id="results-section" hidden aria-labelledby="results-title">
+      <h2 id="results-title">Ranked papers</h2>
+      <p id="summary" class="muted" role="status"></p>
+      <div id="ranking-results" class="cards"></div>
+      <details id="all-records" hidden>
+        <summary id="all-records-title">All preserved records</summary>
+        <div id="records" class="cards"></div>
+      </details>
     </section>
+    <footer>
+      <p class="muted">Ranking orders search results; it does not validate them. Read the source before relying on a paper.</p>
+      <p id="audit" class="muted">Checking the audit chain…</p>
+      <details id="key-box">
+        <summary>API key (only for protected deployments)</summary>
+        <input id="api-key" type="password" aria-label="API key" placeholder="blb_…" autocomplete="off">
+      </details>
+    </footer>
   </main>
+  <div id="selection-bar" hidden>
+    <div class="bar">
+      <div class="bar-row"><details id="selected-details"><summary><strong id="selection-count" role="status"></strong> · show titles</summary><ul id="selected-titles"></ul></details>
+        <button type="button" class="secondary" id="clear-selection">Clear</button></div>
+      <div class="bar-row">
+        <form id="project-form">
+          <input id="project-name" required aria-label="New project name" placeholder="New project name">
+          <button type="submit" id="create-project">Create project</button>
+        </form>
+        <select id="add-target" aria-label="Existing project"><option value="">or add to existing…</option></select>
+        <button type="button" class="secondary" id="add-selected" disabled>Add</button>
+      </div>
+      <div id="bar-error" role="alert"></div>
+    </div>
+  </div>
   <script>
-    const form = document.querySelector('#search-form');
-    const summary = document.querySelector('#summary');
-    const results = document.querySelector('#results');
-    const rankingSection = document.querySelector('#ranking-section');
-    const rankingSummary = document.querySelector('#ranking-summary');
-    const rankingResults = document.querySelector('#ranking-results');
-    const generateInsights = document.querySelector('#generate-insights');
-    const saveReviewed = document.querySelector('#save-reviewed');
-    const projectPicker = document.querySelector('#project-picker');
-    const insightSection = document.querySelector('#insight-section');
-    const insightSummary = document.querySelector('#insight-summary');
-    const insights = document.querySelector('#insights');
-    const flushParser = document.querySelector('#flush-parser');
-    let latestRecords = [];
-    let latestRanking = null;
-    let latestProjectId = null;
-    const selectedPapers = new Map();
-    const selectionBox = document.querySelector('#selection');
-    const addTarget = document.querySelector('#add-target');
-    const addSelected = document.querySelector('#add-selected');
-    const apiKeyInput = document.querySelector('#api-key');
-    try { apiKeyInput.value = sessionStorage.getItem('biolab-api-key') || ''; } catch (error) {}
-    apiKeyInput.addEventListener('change', () => {
-      try { sessionStorage.setItem('biolab-api-key', apiKeyInput.value.trim()); } catch (error) {}
-      loadProjects();
-    });
+    const $ = id => document.getElementById(id);
+    const selectedPapers = new Map();  // retrieval ID -> title
+    const apiBase = window.location.pathname.startsWith('/api') ? '/api' : '';
+    const apiFetch = async (url, options = {}) => {
+      const key = $('api-key').value.trim();
+      const headers = {...(options.headers || {})};
+      if (key) headers.Authorization = `Bearer ${key}`;
+      const response = await fetch(`${apiBase}${url}`, {...options, headers});
+      if (response.status === 401) $('key-box').open = true;
+      return response;
+    };
+    // Resolves to the JSON body, or throws the server's own error message.
+    const api = async (url, body) => {
+      const response = await apiFetch(url, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error?.message || result.error || `Request returned ${response.status}`);
+      return result;
+    };
+    const plainTitle = value => String(value ?? '').replace(/(?:<|&lt;)\/?(?:sup|sub|i|b|em|strong)\s*(?:>|&gt;)/gi, '');
+    const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+    const selectLabel = id => selectedPapers.has(id) ? 'Selected ✓ (click to remove)' : 'Select for project';
+
+    function paperCard(record, ranked) {
+      const snap = record.snapshot || {};
+      const id = record.retrieval_id;
+      const title = plainTitle(snap.title || snap.name || snap.primary_accession || record.external_id);
+      const pmid = ['pubmed', 'europepmc'].includes(record.source) && /^\d+$/.test(record.external_id) ? record.external_id : '';
+      const link = snap.url || snap.canonical_url
+        || (pmid ? `https://pubmed.ncbi.nlm.nih.gov/${pmid}/` : snap.doi ? `https://doi.org/${encodeURIComponent(snap.doi)}` : '');
+      const rank = ranked ? `<strong>Rank ${ranked.rank} · ${(Number(ranked.score_total) * 100).toFixed(0)}% fit</strong>` : '';
+      const list = values => values?.length ? values.map(value => escapeHtml(value.replaceAll('_', ' '))).join(', ') : 'none';
+      const why = ranked ? `<details class="why"><summary>Why this rank</summary>
+          <p>${list(ranked.reason_codes)}</p>
+          <p>${Object.entries(ranked.score_components).map(([name, value]) => `${escapeHtml(name.replaceAll('_', ' '))} ${(Number(value) * 100).toFixed(0)}%`).join(' · ')}</p>
+          <p>Matched: ${list(ranked.matched_terms)}<br>Missing: ${list(ranked.missing_facets)}</p></details>` : '';
+      return `<article class="card${selectedPapers.has(id) ? ' selected' : ''}" data-card="${escapeHtml(id)}">
+        <div class="card-meta">${rank}<span>${escapeHtml(record.source)} · ${escapeHtml(record.external_id)}</span></div>
+        <h3>${escapeHtml(title)}</h3>
+        <div class="card-actions"><button type="button" class="secondary" data-select-retrieval="${escapeHtml(id)}" aria-pressed="${selectedPapers.has(id)}">${selectLabel(id)}</button>
+          ${/^https?:\/\//i.test(link) ? `<a href="${escapeHtml(link)}" target="_blank" rel="noreferrer">Open source ↗</a>` : ''}</div>
+        ${why}</article>`;
+    }
+
     function renderSelection() {
       const count = selectedPapers.size;
-      selectionBox.innerHTML = count
-        ? `<strong>${count} paper${count === 1 ? '' : 's'} selected</strong><br>${[...selectedPapers.values()].map(escapeHtml).join('<br>')}<br><span class="muted">Create a project below, or add them to an existing one.</span>`
-        : 'No papers selected. Use “Select for project” on search results.';
-      addSelected.disabled = !(count && addTarget.value);
+      $('selection-bar').hidden = !count;
+      $('selection-count').textContent = `${count} paper${count === 1 ? '' : 's'} selected`;
+      $('selected-titles').innerHTML = [...selectedPapers.values()].map(title => `<li>${escapeHtml(title)}</li>`).join('');
+      $('add-selected').disabled = !(count && $('add-target').value);
+      for (const card of document.querySelectorAll('[data-card]')) {
+        const id = card.dataset.card;
+        card.classList.toggle('selected', selectedPapers.has(id));
+        const button = card.querySelector('[data-select-retrieval]');
+        button.textContent = selectLabel(id);
+        button.setAttribute('aria-pressed', selectedPapers.has(id));
+      }
     }
     async function addSelectionTo(projectId) {
       for (const retrievalId of [...selectedPapers.keys()]) {
-        const response = await apiFetch(`/v1/projects/${encodeURIComponent(projectId)}/retrievals`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({retrieval_id: retrievalId})});
-        if (!response.ok) { const result = await response.json().catch(() => ({})); throw new Error(result.error?.message || result.error || `Selection returned ${response.status}`); }
+        await api(`/v1/projects/${encodeURIComponent(projectId)}/retrievals`, {retrieval_id: retrievalId});
         selectedPapers.delete(retrievalId);
       }
       window.location.href = `/projects/${encodeURIComponent(projectId)}`;
     }
-    addTarget.addEventListener('change', renderSelection);
-    addSelected.addEventListener('click', async () => {
-      addSelected.disabled = true;
-      try { await addSelectionTo(addTarget.value); }
-      catch (error) { renderSelection(); selectionBox.append(document.createElement('br'), String(error)); }
-    });
-    let latestInferenceRunId = null;
-    const apiBase = window.location.pathname.startsWith('/api') ? '/api' : '';
-    const apiFetch = (url, options = {}) => {
-      const key = document.querySelector('#api-key').value.trim();
-      const headers = {...(options.headers || {})};
-      if (key) headers.Authorization = `Bearer ${key}`;
-      return fetch(`${apiBase}${url}`, {...options, headers});
-    };
-    const plainTitle = value => String(value ?? '').replace(/(?:<|&lt;)\/?(?:sup|sub|i|b|em|strong)\s*(?:>|&gt;)/gi, '');
-    const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({
-      '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
-    }[c]));
-    const maskId = (value) => {
-      const id = String(value ?? '');
-      return id.length > 16 ? `${id.slice(0, 8)}…${id.slice(-6)}` : id;
-    };
-    const scoreLabel = (name) => name.replaceAll('_', ' ');
-    function renderRanking(run, records) {
-      const byId = Object.fromEntries(records.map(record => [record.retrieval_id, record]));
-      rankingSummary.textContent = `${run.candidate_count} papers ranked with ${run.algorithm_version}`;
-      rankingResults.innerHTML = run.candidates.map(candidate => {
-        const record = byId[candidate.retrieval_id] || {};
-        const snap = record.snapshot || {};
-        const title = plainTitle(snap.title || snap.name || snap.primary_accession || candidate.external_id);
-        const components = Object.entries(candidate.score_components).map(([name, value]) =>
-          `<span class="score-cell">${escapeHtml(scoreLabel(name))}<strong>${(Number(value) * 100).toFixed(0)}%</strong></span>`).join('');
-        const reasons = candidate.reason_codes.map(reason => escapeHtml(reason.replaceAll('_', ' '))).join(', ') || 'No explanation codes';
-        const matched = candidate.matched_terms.length ? candidate.matched_terms.map(escapeHtml).join(', ') : 'None recorded';
-        const missing = candidate.missing_facets.length ? candidate.missing_facets.map(escapeHtml).join(', ') : 'None';
-        return `<article class="ranking-card" data-candidate-id="${escapeHtml(candidate.ranking_candidate_id)}">
-          <div class="card-meta"><span class="badge">Rank ${candidate.rank}</span><span class="rank-score">${(Number(candidate.score_total) * 100).toFixed(1)}% fit</span></div>
-          <h3>${escapeHtml(title)}</h3>
-          <p class="reason-line"><strong>Why:</strong> ${reasons}</p>
-          <div class="score-grid">${components}</div>
-          <p class="reason-line"><strong>Matched:</strong> ${matched}<br><strong>Missing:</strong> ${missing}<br><strong>Source:</strong> ${escapeHtml(record.source || candidate.source)} · ${escapeHtml(candidate.external_id)}</p>
-          <div class="review-actions" data-run-id="${escapeHtml(run.ranking_run_id)}">
-            <button class="secondary" type="button" data-review-state="accepted">Accept</button>
-            <button class="secondary" type="button" data-review-state="rejected">Reject</button>
-            <button class="secondary" type="button" data-review-state="conflicting">Conflicting</button>
-            <span class="review-status">Unreviewed</span>
-          </div>
-        </article>`;
-      }).join('') || '<div class="empty">No candidates were available to rank.</div>';
-    }
-    rankingResults.addEventListener('click', async (event) => {
-      const button = event.target.closest('[data-review-state]');
-      if (!button) return;
-      const card = button.closest('[data-candidate-id]');
-      const actions = button.closest('[data-run-id]');
-      const status = actions.querySelector('.review-status');
-      button.disabled = true;
-      try {
-        const response = await apiFetch(`/v1/rankings/${encodeURIComponent(actions.dataset.runId)}/candidates/${encodeURIComponent(card.dataset.candidateId)}/review`, {
-          method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({review_state: button.dataset.reviewState, reviewed_by: 'web:local'})
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `Review returned ${response.status}`);
-        const reviewed = latestRanking?.candidates?.find(candidate => candidate.ranking_candidate_id === card.dataset.candidateId);
-        if (reviewed) reviewed.review_state = result.review_state;
-        saveReviewed.disabled = !(latestProjectId && latestRanking?.candidates?.some(candidate => candidate.review_state === 'accepted'));
-        status.textContent = `Marked ${result.review_state}`;
-      } catch (error) { status.textContent = String(error); }
-      finally { button.disabled = false; }
-    });
-    saveReviewed.addEventListener('click', async () => {
-      latestProjectId = projectPicker.value || latestProjectId;
-      if (!latestProjectId || !latestRanking) { projectPicker.focus(); return; }
-      const accepted = latestRanking.candidates.filter(candidate => candidate.review_state === 'accepted').map(candidate => candidate.ranking_candidate_id);
-      if (!accepted.length) return;
-      saveReviewed.disabled = true;
-      try {
-        const response = await apiFetch(`/v1/projects/${encodeURIComponent(latestProjectId)}/save-reviewed`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ranking_run_id: latestRanking.ranking_run_id, candidate_ids: accepted})});
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `Save returned ${response.status}`);
-        document.querySelector('#project-detail').hidden = false;
-        document.querySelector('#project-detail').textContent = `Saved ${result.saved_count} reviewed paper(s) to the project collection.`;
-      } catch (error) { document.querySelector('#project-detail').textContent = String(error); }
-      finally { saveReviewed.disabled = false; }
-    });
-    projectPicker.addEventListener('change', () => {
-      latestProjectId = projectPicker.value || null;
-      saveReviewed.disabled = !(latestProjectId && latestRanking?.candidates?.some(candidate => candidate.review_state === 'accepted'));
-    });
-    function renderInsights(result) {
-      insightSummary.textContent = `${result.insight_count ?? result.claims?.length ?? 0} grounded insights · ${result.parser_version}` + (result.durability === 'request-context' ? ' · session evidence only; configure Turso for durable citations' : '');
-      insights.innerHTML = (result.insights || result.claims || []).map(claim => {
-        const citations = (claim.citations || []).map(citation => `<span class="citation">${escapeHtml(citation.source)}:${escapeHtml(citation.external_id)} · ${escapeHtml(citation.field_name)} · ${escapeHtml(citation.excerpt || 'span preserved')}</span>`).join('');
-        return `<article class="insight-card"><strong>${escapeHtml(claim.text)}</strong><div>${citations}</div></article>`;
-      }).join('') || '<div class="empty">No grounded sentence matched the question terms.</div>';
-    }
-    generateInsights.addEventListener('click', async () => {
-      if (!latestRanking || !latestRecords.length) return;
-      generateInsights.disabled = true;
-      insightSection.hidden = false;
-      insightSummary.textContent = 'Parsing preserved evidence and validating citations…';
-      try {
-        const response = await apiFetch('/v1/inferences', {
-          method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({question: document.querySelector('#query').value, retrieval_ids: latestRecords.map(record => record.retrieval_id), evidence_records: latestRecords, ranking_run_id: latestRanking.ranking_run_id, max_insights: 10, created_by: 'web:local'})
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `Inference returned ${response.status}`);
-        latestInferenceRunId = result.inference_run_id;
-        renderInsights(result);
-      } catch (error) { insightSummary.textContent = String(error); }
-      finally { generateInsights.disabled = false; }
-    });
-    flushParser.addEventListener('click', async () => {
-      if (!latestInferenceRunId) return;
-      flushParser.disabled = true;
-      try {
-        const response = await apiFetch(`/v1/inferences/${encodeURIComponent(latestInferenceRunId)}/flush`, {method: 'POST'});
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `Flush returned ${response.status}`);
-        insightSummary.textContent += ` · ${result.flushed_parser_chunks} temporary chunks flushed; citations preserved`;
-      } catch (error) { insightSummary.textContent = String(error); }
-      finally { flushParser.disabled = false; }
-    });
-    async function verify() {
-      const audit = document.querySelector('#audit');
-      const button = document.querySelector('#verify');
-      try {
-        const response = await apiFetch('/v1/verify');
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `Audit check returned ${response.status}`);
-        audit.className = `status${result.valid ? '' : ' bad'}`;
-        audit.textContent = result.valid
-          ? `Chain valid · ${result.record_count} preserved retrievals`
-          : `Chain broken at ${result.first_broken_retrieval_id}`;
-        button.textContent = result.valid ? 'Verified just now' : 'Chain needs review';
-      } catch (error) {
-        audit.className = 'status bad';
-        audit.textContent = error instanceof Error && error.message === 'API key required'
-          ? 'Enter an API key to verify the audit ledger'
-          : 'Audit status unavailable';
-        button.textContent = 'Verify audit';
-      }
-    }
     async function loadProjects() {
-      const response = await apiFetch('/v1/projects');
-      const result = await response.json();
-      addTarget.innerHTML = '<option value="">Add to existing project…</option>' + result.projects.map(p => `<option value="${escapeHtml(p.project_id)}">${escapeHtml(p.name)}</option>`).join('');
+      try {
+        const {projects} = await api('/v1/projects');
+        const options = projects.map(p => `<option value="${escapeHtml(p.project_id)}">${escapeHtml(p.name)}</option>`).join('');
+        for (const [id, first] of [['open-project', 'Open a project…'], ['add-target', 'or add to existing…']]) {
+          const chosen = $(id).value;
+          $(id).innerHTML = `<option value="">${first}</option>${options}`;
+          $(id).value = chosen;
+        }
+      } catch (error) { $('open-project').options[0].textContent = `Projects unavailable: ${error.message}`; }
       renderSelection();
-      projectPicker.innerHTML = '<option value="">Choose a project…</option>' + result.projects.map(p => `<option value="${escapeHtml(p.project_id)}">${escapeHtml(p.name)}</option>`).join('');
-      document.querySelector('#projects').innerHTML = result.projects.length
-        ? result.projects.map(p => `<li><button class="project-item" type="button" data-project-id="${escapeHtml(p.project_id)}"><strong>${escapeHtml(p.name)}</strong><code>${escapeHtml(maskId(p.project_id))}</code></button></li>`).join('')
-        : '<li class="muted">No projects yet.</li>';
     }
-    const bytesToBase64 = (bytes) => {
-      let binary = '';
-      for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
-      return btoa(binary);
-    };
-    async function loadParserRuns(projectId) {
-      const container = document.querySelector('[data-parser-runs]');
-      if (!container) return;
-      const response = await apiFetch(`/v1/projects/${encodeURIComponent(projectId)}/parser-runs`);
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || `Parser list returned ${response.status}`);
-      container.innerHTML = result.parser_runs.length ? result.parser_runs.map(run => `<article class="parser-run" data-run-id="${escapeHtml(run.parser_run_id)}">
-        <div class="parser-run-head"><strong>${escapeHtml(run.filename)}</strong><span class="badge">${escapeHtml(run.status)}</span></div>
-        <div class="muted">${run.block_count} blocks · ${escapeHtml(run.parser_model)} · ${run.retrieval_id ? `MCP paper ${escapeHtml(maskId(run.retrieval_id))}` : 'project document'}</div>
-        <div class="parser-run-actions"><a href="${apiBase}/v1/parser/runs/${encodeURIComponent(run.parser_run_id)}/download" target="_blank" rel="noreferrer">Download parsed JSON ↗</a>
-          <button class="secondary" type="button" data-parser-inspect="${escapeHtml(run.parser_run_id)}">Inspect blocks</button>
-          <button class="secondary" type="button" data-parser-rebuild="${escapeHtml(run.parser_run_id)}">Rebuild RAG index</button></div>
-        <div data-parser-output hidden></div></article>`).join('') : '<div class="muted">No papers yet. Upload a PDF or text file above.</div>';
-    }
-    async function loadProjectPapers(projectId) {
-      const container = document.querySelector('[data-project-papers]');
-      const notes = document.querySelector('[data-project-notes]');
-      if (!container) return;
-      const response = await apiFetch(`/v1/projects/${encodeURIComponent(projectId)}/retrievals`);
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || `Paper list returned ${response.status}`);
-      container.innerHTML = result.retrievals.length ? '<div class="paper-selection-actions"><button class="secondary" type="button" data-parse-selected="'+escapeHtml(projectId)+'">Parse selected papers</button><span class="muted">Select only the papers you want in this project RAG.</span></div>' + result.retrievals.map(paper => {
-        const snap = paper.snapshot || {};
-        const title = plainTitle(snap.title || snap.name || snap.primary_accession || paper.external_id);
-        return `<article class="paper-card"><label><input type="checkbox" data-paper-select="${escapeHtml(paper.retrieval_id)}" ${paper.parser_run_id ? 'checked' : ''}> <strong>${escapeHtml(title)}</strong></label><br><span class="muted">${escapeHtml(paper.source)} · ${escapeHtml(paper.external_id)} · ${escapeHtml(paper.relevance)}</span><br>
-          ${paper.parser_run_id ? `<span class="badge">Parsed into project</span>` : `<button class="secondary" type="button" data-paper-parse="${escapeHtml(paper.retrieval_id)}">Parse this MCP paper</button>`}</article>`;
-      }).join('') : '<div class="muted">No MCP papers selected yet. Search above, accept a result, then select it for this project.</div>';
-      if (notes) {
-        const noteResponse = await apiFetch(`/v1/projects/${encodeURIComponent(projectId)}/rag/notes`);
-        const noteResult = await noteResponse.json();
-        notes.innerHTML = noteResult.notes?.length ? noteResult.notes.map(note => `<article class="saved-note"><strong>${escapeHtml(note.note_text)}</strong><br><span class="muted">${escapeHtml(note.question)} · ${escapeHtml(note.created_at)}</span></article>`).join('') : '<div class="muted">No saved RAG notes yet.</div>';
-      }
-    }
-    async function loadProject(projectId) {
-      latestProjectId = projectId;
-      saveReviewed.disabled = !(latestRanking?.candidates?.some(candidate => candidate.review_state === 'accepted'));
-      const detail = document.querySelector('#project-detail');
-      detail.hidden = false;
-      detail.textContent = 'Loading project report…';
+    async function verify() {
       try {
-        const response = await apiFetch(`/v1/projects/${encodeURIComponent(projectId)}/report`);
-        if (!response.ok) {
-          if (response.status === 404) {
-            throw new Error('Project report unavailable. Configure TURSO_DATABASE_URL and TURSO_AUTH_TOKEN for durable Vercel storage, then create the project again.');
-          }
-          throw new Error(`Project report returned ${response.status}`);
-        }
-        const report = await response.json();
-        const project = report.project || {};
-        detail.innerHTML = `<strong>${escapeHtml(project.name || 'Project')}</strong><br>
-          ${escapeHtml(project.description || 'No description')}<br>
-          ${report.collections.length} collections · ${report.claims.length} claims · ${(report.parser_runs || []).length} parsed documents · ${report.watches.length} watches<br>
-          <a href="${apiBase}/v1/projects/${encodeURIComponent(projectId)}/report" target="_blank" rel="noreferrer">Open JSON report ↗</a> ·
-          <a href="${apiBase}/v1/projects/${encodeURIComponent(projectId)}/report?format=markdown" target="_blank" rel="noreferrer">Open Markdown report ↗</a>
-          <button class="secondary" type="button" data-project-audit="${escapeHtml(projectId)}">Audit project history</button><div class="project-audit" data-project-audit-output></div>
-          <hr><strong>Selected MCP papers</strong><div class="muted">Choose a preserved paper from the evidence results above. Biolab parses its saved title/abstract into this project; no re-upload is needed.</div>
-          <div class="paper-list" data-project-papers>Loading selected papers…</div>
-          <hr><strong>Query this paper RAG</strong>
-          <form class="rag-query" data-rag-query="${escapeHtml(projectId)}"><input required placeholder="Ask about the selected paper…"><button type="submit">Search reviewed RAG</button></form>
-          <div class="rag-results" data-rag-results></div>
-          <div class="saved-notes" data-project-notes></div>
-          <hr><strong>Parsed documents</strong><div data-parser-runs>Loading parsed papers…</div>`;
-        await loadParserRuns(projectId);
-        await loadProjectPapers(projectId);
-      } catch (error) { detail.textContent = String(error); }
+        const result = await api('/v1/verify');
+        $('audit').className = result.valid ? 'muted' : 'muted bad';
+        $('audit').textContent = result.valid
+          ? `Audit chain valid · ${result.record_count} preserved retrievals`
+          : `Audit chain broken at ${result.first_broken_retrieval_id}`;
+      } catch (error) { $('audit').textContent = 'Audit status unavailable'; }
     }
-    document.querySelector('#verify').addEventListener('click', verify);
-    document.querySelector('#projects').addEventListener('click', (event) => {
-      const button = event.target.closest('[data-project-id]');
-      if (button) { latestProjectId = button.dataset.projectId; projectPicker.value = latestProjectId; window.location.href = `/projects/${encodeURIComponent(button.dataset.projectId)}`; }
-    });
-    document.querySelector('#project-detail').addEventListener('submit', async (event) => {
-      const form = event.target.closest('[data-rag-query]');
-      if (!form) return;
+
+    $('search-form').addEventListener('submit', async event => {
       event.preventDefault();
-      const question = form.querySelector('input').value.trim();
-      const output = form.parentElement.querySelector('[data-rag-results]');
-      output.textContent = 'Searching reviewed paper passages…';
+      const query = $('query').value;
+      $('search-button').disabled = true;
+      $('search-button').textContent = 'Searching…';
+      $('results-section').hidden = false;
+      $('all-records').hidden = true;
+      $('all-records').open = false;
+      $('ranking-results').innerHTML = '';
+      $('records').innerHTML = '';
+      $('summary').textContent = 'Searching sources and preserving returned records…';
       try {
-        const response = await apiFetch(`/v1/projects/${encodeURIComponent(form.dataset.ragQuery)}/rag/search`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question, top_k: 8})});
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || `RAG returned ${response.status}`);
-        if (result.status === 'disabled') { output.innerHTML = `<div class="muted">RAG is not active yet: ${escapeHtml(result.reason)}. Configure an embedding provider and pgvector.</div>`; return; }
-        output.innerHTML = result.chunks?.length ? result.chunks.map(chunk => `<article class="rag-chunk"><strong>Page ${escapeHtml(chunk.page_number)} · ${escapeHtml(chunk.section_name)}</strong><br>${escapeHtml(chunk.chunk_text)}<br><span class="muted">${escapeHtml(chunk.content_hash || chunk.block_id)}</span></article>`).join('') + `<button class="secondary" type="button" data-save-rag-note data-project-id="${escapeHtml(form.dataset.ragQuery)}" data-question="${escapeHtml(question)}">Save these passages as a project note</button>` : '<div class="muted">No reviewed passages matched.</div>';
-      } catch (error) { output.textContent = String(error); }
-    });
-    document.querySelector('#project-detail').addEventListener('click', async (event) => {
-      const projectAudit = event.target.closest('[data-project-audit]');
-      const inspect = event.target.closest('[data-parser-inspect]');
-      const rebuild = event.target.closest('[data-parser-rebuild]');
-      const review = event.target.closest('[data-parser-review]');
-      const parseSelected = event.target.closest('[data-parse-selected]');
-      try {
-        if (parseSelected) {
-          const projectId = parseSelected.dataset.parseSelected;
-          const selected = [...document.querySelectorAll('[data-paper-select]:checked')].map(item => item.dataset.paperSelect);
-          if (!selected.length) throw new Error('Select at least one paper to parse.');
-          parseSelected.disabled = true;
-          for (const retrievalId of selected) {
-            await apiFetch(`/v1/projects/${encodeURIComponent(projectId)}/retrievals/${encodeURIComponent(retrievalId)}/parse`, {method: 'POST'});
-          }
-          await loadProject(projectId);
-          return;
-        }
-        if (projectAudit) {
-          projectAudit.disabled = true;
-          const response = await apiFetch(`/v1/projects/${encodeURIComponent(projectAudit.dataset.projectAudit)}/audit`);
-          const result = await response.json();
-          if (!response.ok) throw new Error(result.error || `Project audit returned ${response.status}`);
-          const output = document.querySelector('[data-project-audit-output]');
-          output.innerHTML = `<strong>${result.valid ? 'Project history valid' : 'Project history broken'}</strong> · ${result.event_count} events` + (result.events.length ? '<div class="audit-events">' + result.events.map(item => `<div class="audit-event"><strong>${escapeHtml(item.event_type)}</strong><span>${escapeHtml(item.created_at)} · ${escapeHtml(item.entity_type)} ${escapeHtml(item.entity_id)}</span></div>`).join('') + '</div>' : '<div class="muted">No project events yet.</div>');
-          projectAudit.textContent = 'Project history checked';
-          return;
-        }
-        if (inspect) {
-          const runId = inspect.dataset.parserInspect;
-          const output = inspect.closest('[data-run-id]').querySelector('[data-parser-output]');
-          const response = await apiFetch(`/v1/parser/runs/${encodeURIComponent(runId)}`);
-          const result = await response.json();
-          if (!response.ok) throw new Error(result.error || `Parser detail returned ${response.status}`);
-          output.hidden = false;
-          output.innerHTML = result.blocks.map(block => `<div class="parser-block"><strong>Page ${escapeHtml(block.page_number)} · ${escapeHtml(block.section_name)} · ${escapeHtml(block.review_state)}</strong><br>${escapeHtml(block.text)}<div class="parser-block-actions"><button class="secondary" type="button" data-parser-review="accepted" data-run-id="${escapeHtml(runId)}" data-block-id="${escapeHtml(block.block_id)}">Accept for RAG</button><button class="secondary" type="button" data-parser-review="excluded" data-run-id="${escapeHtml(runId)}" data-block-id="${escapeHtml(block.block_id)}">Exclude</button></div></div>`).join('') || '<div class="muted">No parsed blocks.</div>';
-        }
-        if (rebuild) {
-          rebuild.disabled = true;
-          const response = await apiFetch(`/v1/parser/runs/${encodeURIComponent(rebuild.dataset.parserRebuild)}/rebuild-index`, {method: 'POST'});
-          const result = await response.json();
-          if (!response.ok) throw new Error(result.error || `Rebuild returned ${response.status}`);
-          rebuild.textContent = `${result.indexed_blocks ?? 0} indexed`;
-        }
-        if (review) {
-          const response = await apiFetch(`/v1/parser/runs/${encodeURIComponent(review.dataset.runId)}/blocks/${encodeURIComponent(review.dataset.blockId)}/review`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({review_state: review.dataset.parserReview})});
-          const result = await response.json();
-          if (!response.ok) throw new Error(result.error || `Review returned ${response.status}`);
-          review.parentElement.previousSibling.textContent = `${result.review_state} · ${result.vector_status?.status || 'not indexed'}`;
-          review.disabled = true;
-        }
-        const paper = event.target.closest('[data-paper-parse]');
-        if (paper) {
-          paper.disabled = true;
-          const projectId = latestProjectId;
-          const response = await apiFetch(`/v1/projects/${encodeURIComponent(projectId)}/retrievals/${encodeURIComponent(paper.dataset.paperParse)}/parse`, {method: 'POST'});
-          const result = await response.json();
-          if (!response.ok) throw new Error(result.error || `Parse returned ${response.status}`);
-          await loadProject(projectId);
-        }
-        const saveNote = event.target.closest('[data-save-rag-note]');
-        if (saveNote) {
-          const response = await apiFetch(`/v1/projects/${encodeURIComponent(saveNote.dataset.projectId)}/rag/notes`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question: saveNote.dataset.question, note_text: 'Reviewed passages saved from the project RAG query.', citations: []})});
-          if (!response.ok) throw new Error(`Save note returned ${response.status}`);
-          await loadProjectPapers(saveNote.dataset.projectId);
-        }
-      } catch (error) { document.querySelector('#project-detail').textContent = String(error); }
-    });
-    document.querySelector('#project-form').addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const nameInput = document.querySelector('#project-name');
-      const detail = document.querySelector('#project-detail');
-      const name = nameInput.value.trim();
-      detail.hidden = false;
-      detail.textContent = 'Creating project…';
-      try {
-        const response = await apiFetch('/v1/projects', {method: 'POST', headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({name})});
-        if (!response.ok) {
-          const result = await response.json().catch(() => ({}));
-          throw new Error(result.error === 'API key required'
-            ? 'This deployment requires an API key. Add it under Remote API key.'
-            : result.error || `Project creation returned ${response.status}`);
-        }
-        const created = await response.json();
-        nameInput.value = '';
-        await loadProjects();
-        if (selectedPapers.size) { detail.textContent = 'Adding selected papers…'; await addSelectionTo(created.project_id); }
-        else if (created.project_id) await loadProject(created.project_id);
-      } catch (error) {
-        detail.textContent = String(error);
-      }
-    });
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      const button = form.querySelector('button');
-      button.disabled = true;
-      document.querySelector('#search-label').textContent = 'Searching sources…';
-      summary.textContent = 'Searching sources and preserving returned records…';
-      results.innerHTML = '';
-      rankingSection.hidden = true;
-      rankingResults.innerHTML = '';
-      insightSection.hidden = true;
-      insights.innerHTML = '';
-      latestRecords = [];
-      latestRanking = null;
-      latestInferenceRunId = null;
-      const payload = {
-        query: document.querySelector('#query').value,
-        sources: document.querySelector('#sources').value.split(',').map(x => x.trim()).filter(Boolean),
-        max_results: Number(document.querySelector('#max-results').value),
-        agent_id: 'web:local'
-      };
-      try {
-        const response = await apiFetch('/v1/evidence/search', {
-          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)
+        const found = await api('/v1/evidence/search', {
+          query, agent_id: 'web:local', max_results: Number($('max-results').value),
+          sources: $('sources').value.split(',').map(source => source.trim()).filter(Boolean),
         });
-        const result = await response.json();
-        summary.textContent = `${result.retrieval_count} records preserved` +
-          (Object.keys(result.errors).length ? `; errors: ${JSON.stringify(result.errors)}` : '');
-        await verify();
-        const records = Object.values(result.sources).flat();
-        latestRecords = records;
-        results.innerHTML = records.map(record => {
-          const snap = record.snapshot || {};
-          const title = plainTitle(snap.title || snap.name || snap.primary_accession || record.external_id);
-          const candidateUrl = snap.url || snap.canonical_url || '';
-          const url = /^https?:\/\//i.test(candidateUrl) ? candidateUrl : '';
-          return `<article class="evidence-card" data-retrieval-id="${escapeHtml(record.retrieval_id)}"><div class="card-meta"><span class="badge">${escapeHtml(record.source)}</span><span class="record-id">${escapeHtml(record.external_id)}</span></div>
-            <h3>${escapeHtml(title)}</h3><p>Preserved retrieval <code>${escapeHtml(record.retrieval_id)}</code></p>
-            ${url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">Open source ↗</a>` : ''}
-            <button class="secondary" type="button" data-select-retrieval="${escapeHtml(record.retrieval_id)}" style="margin-top:10px">${selectedPapers.has(record.retrieval_id) ? 'Selected ✓ (click to remove)' : 'Select for project'}</button></article>`;
-        }).join('') || '<div class="empty">No records returned. Check the source selection or broaden the question.</div>';
-        if (records.length) {
-          rankingSection.hidden = false;
-          rankingSummary.textContent = 'Ranking preserved results…';
-          const rankingResponse = await apiFetch('/v1/rankings', {
-            method: 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({question: payload.query, retrieval_ids: records.map(record => record.retrieval_id), requested_limit: 5, created_by: 'web:local'})
-          });
-          const rankingResult = await rankingResponse.json();
-          if (!rankingResponse.ok) throw new Error(rankingResult.error || `Ranking returned ${rankingResponse.status}`);
-          latestRanking = rankingResult;
-          renderRanking(rankingResult, records);
-          saveReviewed.disabled = !(latestProjectId && rankingResult.candidates.some(candidate => candidate.review_state === 'accepted'));
+        const records = Object.values(found.sources).flat();
+        const failed = Object.entries(found.errors).map(([source, reason]) => `${source} failed: ${reason}`).join('; ');
+        const note = failed ? ` ${failed}` : '';
+        verify();
+        if (!records.length) {
+          $('summary').textContent = `No records returned.${note}`;
+          return;
+        }
+        $('records').innerHTML = records.map(record => paperCard(record)).join('');
+        $('all-records-title').textContent = `All ${records.length} preserved records`;
+        $('all-records').hidden = false;
+        $('summary').textContent = 'Ranking preserved results…';
+        try {
+          const run = await api('/v1/rankings', {question: query, retrieval_ids: records.map(record => record.retrieval_id), requested_limit: Math.min(records.length, 50), created_by: 'web:local'});
+          const byId = Object.fromEntries(records.map(record => [record.retrieval_id, record]));
+          $('ranking-results').innerHTML = run.candidates.map(candidate => paperCard(byId[candidate.retrieval_id], candidate)).join('');
+          $('summary').textContent = `${run.candidates.length} of ${records.length} preserved records ranked with ${run.algorithm_version}.${note}`;
+        } catch (error) {
+          $('all-records').open = true;
+          $('summary').textContent = `Ranking failed: ${error.message}. Select from the records below.${note}`;
         }
       } catch (error) {
-        summary.textContent = 'Search failed. The source error is preserved in the API response when available.';
-        results.innerHTML = `<div class="empty">${escapeHtml(error)}</div>`;
-        rankingSection.hidden = true;
-      } finally { button.disabled = false; document.querySelector('#search-label').textContent = 'Search and preserve evidence'; }
+        $('summary').textContent = `Search failed: ${error.message}`;
+      } finally {
+        $('search-button').disabled = false;
+        $('search-button').textContent = 'Search';
+      }
     });
-    results.addEventListener('click', (event) => {
+    $('results-section').addEventListener('click', event => {
       const button = event.target.closest('[data-select-retrieval]');
       if (!button) return;
       const id = button.dataset.selectRetrieval;
-      if (selectedPapers.has(id)) selectedPapers.delete(id);
-      else selectedPapers.set(id, button.closest('article').querySelector('h3').textContent);
-      button.textContent = selectedPapers.has(id) ? 'Selected ✓ (click to remove)' : 'Select for project';
+      if (!selectedPapers.delete(id)) selectedPapers.set(id, button.closest('[data-card]').querySelector('h3').textContent);
+      $('bar-error').textContent = '';
       renderSelection();
+    });
+    $('clear-selection').addEventListener('click', () => { selectedPapers.clear(); renderSelection(); });
+    $('project-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const name = $('project-name').value.trim();
+      if (!name || !selectedPapers.size) return;
+      $('create-project').disabled = true;
+      $('bar-error').textContent = '';
+      try {
+        const created = await api('/v1/projects', {name});
+        await loadProjects();
+        // If adding fails, "Add" retries against this project instead of creating another.
+        $('add-target').value = created.project_id;
+        $('project-name').value = '';
+        renderSelection();
+        await addSelectionTo(created.project_id);
+      } catch (error) { renderSelection(); $('bar-error').textContent = error.message; }
+      finally { $('create-project').disabled = false; }
+    });
+    $('add-target').addEventListener('change', renderSelection);
+    $('add-selected').addEventListener('click', async () => {
+      $('add-selected').disabled = true;
+      $('bar-error').textContent = '';
+      try { await addSelectionTo($('add-target').value); }
+      catch (error) { renderSelection(); $('bar-error').textContent = error.message; }
+    });
+    $('open-project').addEventListener('change', event => {
+      if (event.target.value) window.location.href = `/projects/${encodeURIComponent(event.target.value)}`;
+    });
+    try { $('api-key').value = sessionStorage.getItem('biolab-api-key') || ''; } catch (error) {}
+    $('api-key').addEventListener('change', () => {
+      try { sessionStorage.setItem('biolab-api-key', $('api-key').value.trim()); } catch (error) {}
+      verify(); loadProjects();
+    });
+    // Going back to this page must not leave the last chosen project selected.
+    window.addEventListener('pageshow', event => {
+      $('open-project').value = '';
+      if (event.persisted) { $('add-target').value = ''; loadProjects(); }  // redraws the selection too
     });
     verify(); loadProjects();
   </script>
@@ -1296,6 +946,8 @@ async def parser_block_review(request: Request) -> JSONResponse:
             request.app.state.conn.commit()
     except (ValueError, TypeError, json.JSONDecodeError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=400 if "review_state" in str(exc) else 404)
+    except rag.VectorStoreUnavailable as exc:
+        return JSONResponse({"error": str(exc)}, status_code=503)
     return JSONResponse(result)
 
 
