@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/srikarjy/biolab-mcp/go-biolab/internal/db"
 	"github.com/srikarjy/biolab-mcp/go-biolab/internal/models"
@@ -172,4 +173,31 @@ func TestLegacyDatabaseUpgrades(t *testing.T) {
 	l := NewLog(database)
 	defer func() { _ = l.Close() }()
 	write(t, l, 1) // new writes still work on the upgraded table
+}
+
+func TestRetrievalIDsAreUniqueUnderConcurrency(t *testing.T) {
+	const workers, each = 8, 250
+	ids := make(chan string, workers*each)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < each; i++ {
+				ids <- BuildRecord("q", "1", "agent", "pubmed", models.SourceMetadata{}, "raw", models.Snapshot{}).RetrievalID
+			}
+		}()
+	}
+	wg.Wait()
+	close(ids)
+	seen := map[string]bool{}
+	for id := range ids {
+		if _, err := uuid.Parse(id); err != nil {
+			t.Fatalf("retrieval ID %q is not a random UUID like the Python side writes: %v", id, err)
+		}
+		if seen[id] {
+			t.Fatalf("duplicate retrieval ID %q", id)
+		}
+		seen[id] = true
+	}
 }

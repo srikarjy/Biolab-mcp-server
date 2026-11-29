@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/srikarjy/biolab-mcp/go-biolab/internal/models"
 )
@@ -196,16 +197,8 @@ func BuildSourceMetadata(paper models.PubMedPaper) models.SourceMetadata {
 	}
 }
 
+// generateID returns a random UUID, the same form the Python implementation uses.
+// A clock-derived suffix can repeat, and a repeated primary key loses the record.
 func generateID() string {
-	return time.Now().UTC().Format("20060102150405.000000") + "-" + randomString(12)
-}
-
-func randomString(n int) string {
-	const letters = "abcdefghijklmnopqrstuvwxyz0123456789"
-	b := make([]byte, n)
-	for i := range b {
-		b[i] = letters[time.Now().UnixNano()%int64(len(letters))]
-		time.Sleep(time.Nanosecond)
-	}
-	return string(b)
+	return uuid.NewString()
 }
