@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import threading
@@ -22,7 +23,7 @@ def _embed(texts: list[str], *, input_type: str | None = None) -> list[list[floa
 
 
 # Bump when the rule deciding what counts as a grounded answer changes.
-ANSWER_RULE_VERSION = "content-terms-v1"
+ANSWER_RULE_VERSION = "content-terms-v2"
 
 
 def query_key(question: str, top_k: int, sections: list[str] | None = None, mode: str = "search", corpus_fingerprint: str = "", embedding_fingerprint: str | None = None, context_fingerprint: str = "") -> str:
@@ -391,7 +392,27 @@ the their there these they this those to used was we were what when where which 
 
 
 def _content_terms(text: str) -> set[str]:
-    return set(re.findall(r"[a-z0-9]+", text.lower())) - _FILLER_TERMS
+    words = (word for word in re.findall(r"[a-z0-9]+", text.lower()) if len(word) > 1 and word not in _FILLER_TERMS)
+    # A plural and its singular are the same word.
+    return {word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word for word in words}
+
+
+# A full stop after one of these does not end a sentence.
+_ABBREVIATION_END = re.compile(r"\b(?:refs?|figs?|e\.g|i\.e|et al|vs)\.$", re.IGNORECASE)
+_KEYWORD_LIST = re.compile(r"^key ?words?\b", re.IGNORECASE)
+
+
+def _sentences(text: str) -> list[str]:
+    sentences: list[str] = []
+    for piece in re.split(r"(?<=[.!?])\s+", text):
+        piece = piece.strip()
+        if not piece:
+            continue
+        if sentences and _ABBREVIATION_END.search(sentences[-1]):
+            sentences[-1] += " " + piece
+        else:
+            sentences.append(piece)
+    return [sentence for sentence in sentences if not _KEYWORD_LIST.match(sentence)]
 
 
 def answer_parser_context(project_id: str, question: str, top_k: int = 8, sections: list[str] | None = None) -> dict[str, Any]:
@@ -400,14 +421,12 @@ def answer_parser_context(project_id: str, question: str, top_k: int = 8, sectio
     if result.get("status") != "active":
         return result | {"answer": "", "grounded": False, "citations": []}
     question_terms = _content_terms(question)
-    # One shared word is enough only when the question has a single content word.
-    required = min(2, len(question_terms))
+    # A sentence must share at least half of the question's content words, and
+    # at least two unless there is only one. This is word overlap, not meaning.
+    required = max(min(2, len(question_terms)), math.ceil(len(question_terms) / 2))
     candidates: list[tuple[int, dict[str, Any], str]] = []
     for chunk in result.get("chunks", []):
-        for raw_sentence in re.split(r"(?<=[.!?])\s+", str(chunk.get("chunk_text", ""))):
-            sentence = raw_sentence.strip()
-            if not sentence:
-                continue
+        for sentence in _sentences(str(chunk.get("chunk_text", ""))):
             overlap = len(question_terms & _content_terms(sentence))
             if required and overlap >= required:
                 candidates.append((overlap, chunk, sentence))
