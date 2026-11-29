@@ -23,6 +23,10 @@ ABBREVIATED = (
     "One of the most common resistance mechanisms observed following osimertinib exposure is the "
     "acquisition of the EGFR C797X mutation (most commonly C797S; refs. 15, 16)."
 )
+MUTAGENESIS = (
+    "In support of this approach, preclinical mutagenesis experiments have shown that combining osimertinib "
+    "and gefitinib in cell lines harboring an EGFR-activating mutation prevents the emergence of resistant clones."
+)
 C797S_QUESTION = "How does the C797S mutation cause resistance to osimertinib?"
 
 
@@ -48,6 +52,21 @@ def test_two_shared_words_do_not_ground_an_unrelated_question(question, monkeypa
 ])
 def test_related_questions_are_still_answered(question, monkeypatch):
     assert answer(monkeypatch, question, XENOGRAFT, RESISTANCE)["grounded"] is True
+
+
+@pytest.mark.parametrize("question", [
+    "Does vitamin D prevent EGFR mutations in zebrafish?",
+    "Does aspirin prevent EGFR mutations in children?",
+])
+def test_a_question_about_things_the_papers_never_mention_is_refused(question, monkeypatch):
+    # This sentence shares three of the question's words, enough to pass on overlap alone.
+    assert answer(monkeypatch, question, MUTAGENESIS)["grounded"] is False
+
+
+def test_a_plural_ending_in_ies_matches_its_singular(monkeypatch):
+    result = answer(monkeypatch, "Gefitinib toxicities?", "Gefitinib toxicity occurred in two patients.")
+
+    assert result["grounded"] is True
 
 
 def test_a_keyword_list_is_not_quoted_as_an_answer(monkeypatch):

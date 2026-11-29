@@ -23,7 +23,7 @@ def _embed(texts: list[str], *, input_type: str | None = None) -> list[list[floa
 
 
 # Bump when the rule deciding what counts as a grounded answer changes.
-ANSWER_RULE_VERSION = "content-terms-v2"
+ANSWER_RULE_VERSION = "content-terms-v3"
 
 
 def query_key(question: str, top_k: int, sections: list[str] | None = None, mode: str = "search", corpus_fingerprint: str = "", embedding_fingerprint: str | None = None, context_fingerprint: str = "") -> str:
@@ -393,8 +393,16 @@ the their there these they this those to used was we were what when where which 
 
 def _content_terms(text: str) -> set[str]:
     words = (word for word in re.findall(r"[a-z0-9]+", text.lower()) if len(word) > 1 and word not in _FILLER_TERMS)
-    # A plural and its singular are the same word.
-    return {word[:-1] if len(word) > 3 and word.endswith("s") and not word.endswith("ss") else word for word in words}
+    return {_singular(word) for word in words}
+
+
+def _singular(word: str) -> str:
+    """Let a plural match its singular. Approximate, and applied to both sides."""
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
 
 
 # A full stop after one of these does not end a sentence.
@@ -424,8 +432,12 @@ def answer_parser_context(project_id: str, question: str, top_k: int = 8, sectio
     # A sentence must share at least half of the question's content words, and
     # at least two unless there is only one. This is word overlap, not meaning.
     required = max(min(2, len(question_terms)), math.ceil(len(question_terms) / 2))
+    # Refuse when more than a third of those words appear in none of the
+    # retrieved passages: the question is about something they do not mention.
+    retrieved = _content_terms(" ".join(str(chunk.get("chunk_text", "")) for chunk in result.get("chunks", [])))
+    mentioned = 3 * len(question_terms - retrieved) <= len(question_terms)
     candidates: list[tuple[int, dict[str, Any], str]] = []
-    for chunk in result.get("chunks", []):
+    for chunk in result.get("chunks", []) if mentioned else []:
         for sentence in _sentences(str(chunk.get("chunk_text", ""))):
             overlap = len(question_terms & _content_terms(sentence))
             if required and overlap >= required:
