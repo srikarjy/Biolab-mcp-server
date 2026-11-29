@@ -315,12 +315,14 @@ def list_project_retrievals(conn: Any, project_id: str, owner_id: str) -> list[d
     if not has_project_access(conn, project_id, owner_id):
         raise ValueError("project access denied")
     rows = conn.execute(
-        """SELECT DISTINCT r.retrieval_id, r.source, r.external_id, r.retrieved_at, r.snapshot,
-                  ci.relevance, pr.parser_run_id
+        """SELECT r.retrieval_id, r.source, r.external_id, r.retrieved_at, r.snapshot,
+                  MIN(ci.relevance),
+                  (SELECT pr.parser_run_id FROM parser_runs pr
+                   WHERE pr.retrieval_id = r.retrieval_id AND pr.project_id = ?
+                   ORDER BY pr.created_at DESC LIMIT 1)
            FROM collection_items ci JOIN evidence_collections ec ON ec.collection_id = ci.collection_id
            JOIN retrievals r ON r.retrieval_id = ci.retrieval_id
-           LEFT JOIN parser_runs pr ON pr.retrieval_id = r.retrieval_id AND pr.project_id = ?
-           WHERE ec.project_id = ? ORDER BY r.retrieved_at DESC""",
+           WHERE ec.project_id = ? GROUP BY r.retrieval_id ORDER BY r.retrieved_at DESC""",
         (project_id, project_id),
     ).fetchall()
     return [{
@@ -334,7 +336,7 @@ def save_project_note(conn: Any, project_id: str, question: str, note_text: str,
         raise ValueError("project access denied")
     if not note_text.strip():
         raise ValueError("note_text must not be empty")
-    note = {"note_id": str(uuid.uuid4()), "project_id": project_id, "question": question.strip(), "note_text": note_text.strip(), "citations": citations, "created_by": created_by, "created_at": _now()}
+    note: dict[str, Any] = {"note_id": str(uuid.uuid4()), "project_id": project_id, "question": question.strip(), "note_text": note_text.strip(), "citations": citations, "created_by": created_by, "created_at": _now()}
     conn.execute("INSERT INTO project_notes (note_id, project_id, question, note_text, citations, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", (note["note_id"], project_id, note["question"], note["note_text"], json.dumps(citations), created_by, note["created_at"]))
     audit.record(conn, project_id, "note_saved", "note", note["note_id"], created_by, {"question": note["question"], "citation_count": len(citations)})
     conn.commit()

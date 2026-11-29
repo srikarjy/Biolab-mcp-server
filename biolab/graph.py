@@ -15,7 +15,7 @@ from typing import Any
 
 from biolab import audit, workspace
 
-NODE_TYPES = {"paper", "author", "gene", "protein", "disease", "drug", "pathway", "method", "organization", "claim", "evidence_block"}
+NODE_TYPES = {"paper", "author", "gene", "protein", "disease", "drug", "pathway", "method", "organization", "claim", "evidence_block", "chemical", "variant", "cell_line"}
 PROPOSAL_STATES = {"pending", "accepted", "edited", "rejected", "deferred", "superseded"}
 REVIEW_DECISIONS = {"accepted", "edited", "rejected", "deferred"}
 _EXTRACTOR_VERSION = "deterministic-graph-v1"
@@ -102,6 +102,26 @@ def _insert_provenance(
             "UPDATE graph_provenance SET node_id = COALESCE(node_id, ?), edge_id = COALESCE(edge_id, ?) WHERE proposal_id = ? AND node_id IS NULL AND edge_id IS NULL",
             (node_id, edge_id, proposal_id),
         )
+
+
+def add_evidence(conn: Any, project_id: str, sources: list[dict[str, Any]], *, node_id: str | None = None, edge_id: str | None = None) -> int:
+    """Append passages that also support an existing node or edge. Reviews are unchanged."""
+    column, entity_id = ("node_id", node_id) if node_id else ("edge_id", edge_id)
+    proposal = conn.execute(
+        f"SELECT proposal_id FROM graph_proposals WHERE project_id = ? AND {column} = ? ORDER BY created_at DESC LIMIT 1",
+        (project_id, entity_id),
+    ).fetchone()
+    if proposal is None:
+        return 0
+    known = {tuple(row) for row in conn.execute(
+        f"SELECT block_id, excerpt FROM graph_provenance WHERE project_id = ? AND {column} = ?", (project_id, entity_id),
+    ).fetchall()}
+    fresh = [
+        item | {column: entity_id} for item in _require_provenance(sources)
+        if (item.get("block_id"), item.get("excerpt", "")) not in known
+    ]
+    _insert_provenance(conn, project_id, proposal[0], fresh, node_id=node_id, edge_id=edge_id)
+    return len(fresh)
 
 
 def _proposal_row(conn: Any, proposal_id: str) -> dict[str, Any] | None:
@@ -273,8 +293,33 @@ def list_proposals(conn: Any, project_id: str, *, owner_id: str, status: str | N
     for row in rows:
         proposal = _proposal_row(conn, row[0])
         if proposal is not None:
-            proposals.append(proposal)
+            proposals.append(proposal | _review_context(conn, proposal))
     return proposals
+
+
+def _review_context(conn: Any, proposal: dict[str, Any]) -> dict[str, Any]:
+    """What a reviewer needs to read: one supporting sentence and an edge's endpoint names."""
+    evidence = conn.execute(
+        "SELECT excerpt FROM graph_provenance WHERE proposal_id = ? ORDER BY created_at LIMIT 1", (proposal["proposal_id"],),
+    ).fetchone()
+    context: dict[str, Any] = {"evidence": evidence[0] if evidence else ""}
+    if proposal["proposal_type"] == "edge":
+        context["awaiting_entities"] = []
+    for end in ("subject", "object"):
+        node_id = proposal["payload"].get(f"{end}_node_id")
+        if node_id:
+            row = conn.execute(
+                "SELECT canonical_name, status FROM graph_nodes WHERE project_id = ? AND node_id = ?", (proposal["project_id"], node_id),
+            ).fetchone()
+            context[f"{end}_name"] = row[0] if row else node_id
+            if row and row[1] != "accepted":
+                context["awaiting_entities"].append(row[0])
+    return context
+
+
+def proposal_in_project(conn: Any, proposal_id: str, project_id: str) -> bool:
+    proposal = _proposal_row(conn, proposal_id)
+    return proposal is not None and proposal["project_id"] == project_id
 
 
 def review_proposal(conn: Any, proposal_id: str, *, owner_id: str, decision: str, reviewer_role: str, reason: str = "", edited_value: dict[str, Any] | None = None) -> dict[str, Any]:

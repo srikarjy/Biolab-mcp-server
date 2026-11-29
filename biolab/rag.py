@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import uuid
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -20,9 +21,16 @@ def _embed(texts: list[str], *, input_type: str | None = None) -> list[list[floa
     return embedding_client.embed(texts)
 
 
+# Bump when the rule deciding what counts as a grounded answer changes.
+ANSWER_RULE_VERSION = "content-terms-v1"
+
+
 def query_key(question: str, top_k: int, sections: list[str] | None = None, mode: str = "search", corpus_fingerprint: str = "", embedding_fingerprint: str | None = None, context_fingerprint: str = "") -> str:
     """Return a stable cache key for one project-scoped RAG operation."""
     payload = {"mode": mode, "question": question.casefold().strip(), "top_k": top_k, "sections": sections or [], "corpus": corpus_fingerprint, "context": context_fingerprint, "embedding": embedding_fingerprint or embedding_client.fingerprint(), "algorithm": "project-rag-v2"}
+    if mode == "answer":
+        # Answers cached under an older grounding rule must not be served again.
+        payload["answer_rule"] = ANSWER_RULE_VERSION
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 
@@ -34,11 +42,12 @@ def storage_status() -> dict[str, Any]:
     if dsn:
         try:
             import psycopg
-            with psycopg.connect(_normalize_dsn(dsn)) as conn, conn.cursor() as cur:
+            with psycopg.connect(_normalize_dsn(dsn) or "") as conn, conn.cursor() as cur:
                 cur.execute("SELECT 1")
                 connected = cur.fetchone() == (1,)
                 cur.execute("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')")
-                schema_ready = bool(cur.fetchone()[0])
+                extension = cur.fetchone()
+                schema_ready = bool(extension and extension[0])
         except Exception:
             connected = False
             schema_ready = False
@@ -67,6 +76,10 @@ def _normalize_dsn(dsn: str | None) -> str | None:
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment))
 
 
+# Concurrent CREATE/ALTER statements from worker threads can fail in PostgreSQL.
+_schema_lock = threading.Lock()
+
+
 class PgVectorStore:
     """Small pgvector adapter; construction fails clearly when not configured."""
 
@@ -84,6 +97,10 @@ class PgVectorStore:
             raise RuntimeError("pgvector storage requires: pip install 'biolab-mcp[pgvector]'") from exc
         self.conn = psycopg.connect(self.dsn)
     def ensure_schema(self) -> None:
+        with _schema_lock:
+            self._ensure_schema()
+
+    def _ensure_schema(self) -> None:
         with self.conn.cursor() as cur:
             cur.execute("CREATE EXTENSION IF NOT EXISTS vector")
             cur.execute(
@@ -367,21 +384,32 @@ def search_parser_context(project_id: str, question: str, top_k: int = 8, sectio
     }
 
 
+# Words that appear in almost any question or sentence and so prove no relevance.
+_FILLER_TERMS = frozenset("""a about an and any are as at be been best between by can could did do does for from had has
+have how i if in into is it its may more most of on or paper papers report reported say show shows study studies than that
+the their there these they this those to used was we were what when where which who why will with would""".split())  # noqa: SIM905
+
+
+def _content_terms(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9]+", text.lower())) - _FILLER_TERMS
+
+
 def answer_parser_context(project_id: str, question: str, top_k: int = 8, sections: list[str] | None = None) -> dict[str, Any]:
     """Return an extractive, citation-linked answer without inventing facts."""
     result = search_parser_context(project_id, question, top_k, sections)
     if result.get("status") != "active":
         return result | {"answer": "", "grounded": False, "citations": []}
-    question_terms = set(re.findall(r"[a-z0-9]+", question.lower()))
+    question_terms = _content_terms(question)
+    # One shared word is enough only when the question has a single content word.
+    required = min(2, len(question_terms))
     candidates: list[tuple[int, dict[str, Any], str]] = []
     for chunk in result.get("chunks", []):
         for raw_sentence in re.split(r"(?<=[.!?])\s+", str(chunk.get("chunk_text", ""))):
             sentence = raw_sentence.strip()
             if not sentence:
                 continue
-            terms = set(re.findall(r"[a-z0-9]+", sentence.lower()))
-            overlap = len(question_terms & terms)
-            if overlap:
+            overlap = len(question_terms & _content_terms(sentence))
+            if required and overlap >= required:
                 candidates.append((overlap, chunk, sentence))
     candidates.sort(key=lambda item: item[0], reverse=True)
     selected: list[tuple[dict[str, Any], str]] = []
