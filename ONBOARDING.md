@@ -81,8 +81,9 @@ For an MCP `search_evidence` call:
 1. FastMCP dispatches to `biolab.server.search_evidence`.
 2. The caller identity is bound through `auth.bind_agent_id`; a self-declared
    identity is not trusted when authenticated request context is available.
-3. `evidence.search_evidence` selects the connector registry entries and calls
-   each source client.
+3. `evidence.search_evidence_offloaded` selects the connector registry entries.
+   Each source client runs in a worker thread so the server keeps answering;
+   everything that touches the database stays on the event-loop thread.
 4. Each connector converts source data into a normalized retrieval input.
 5. `retrieval_log.write_retrieval` stores the raw response, snapshot, metadata,
    response hash, and previous-chain hash in SQLite/libSQL.
