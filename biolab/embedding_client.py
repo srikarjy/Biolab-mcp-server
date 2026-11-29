@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 from typing import Any
 from urllib import request
 
@@ -13,6 +14,7 @@ from biolab.http_retry import urlopen_with_retry
 
 _local_model: Any = None
 _local_model_name: str | None = None
+_local_model_lock = threading.Lock()
 EMBEDDING_SERIALIZATION_VERSION = "embedding-text-v1"
 
 
@@ -114,9 +116,10 @@ def _local_embed(texts: list[str]) -> list[list[float]]:
     except ImportError as exc:
         raise RuntimeError("local embeddings require: pip install 'biolab-mcp[local-embeddings]'") from exc
     name = model_name()
-    if _local_model is None or _local_model_name != name:
-        _local_model = SentenceTransformer(name, device=os.environ.get("BIOLAB_LOCAL_EMBEDDING_DEVICE", "cpu"))
-        _local_model_name = name
+    with _local_model_lock:
+        if _local_model is None or _local_model_name != name:
+            _local_model = SentenceTransformer(name, device=os.environ.get("BIOLAB_LOCAL_EMBEDDING_DEVICE", "cpu"))
+            _local_model_name = name
     vectors = _local_model.encode(texts, normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=False)
     return vectors.tolist()
 

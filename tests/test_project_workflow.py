@@ -206,7 +206,7 @@ def test_another_api_key_cannot_reach_any_project_route(tmp_path, monkeypatch):
         shell = client.get(f"/projects/{project}")
         owner = client.get(f"{base}/retrievals/{paper.retrieval_id}/fulltext", headers=alice)
 
-    assert {path: code for path, code in attempts.items() if code not in {400, 404}} == {}
+    assert {path: code for path, code in attempts.items() if code != 404} == {}
     assert stolen.status_code == 404
     assert [p["project_id"] for p in listed] == [bobs]
     assert anonymous.status_code == 401

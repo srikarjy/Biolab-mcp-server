@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import threading
 import uuid
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -41,11 +42,12 @@ def storage_status() -> dict[str, Any]:
     if dsn:
         try:
             import psycopg
-            with psycopg.connect(_normalize_dsn(dsn)) as conn, conn.cursor() as cur:
+            with psycopg.connect(_normalize_dsn(dsn) or "") as conn, conn.cursor() as cur:
                 cur.execute("SELECT 1")
                 connected = cur.fetchone() == (1,)
                 cur.execute("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')")
-                schema_ready = bool(cur.fetchone()[0])
+                extension = cur.fetchone()
+                schema_ready = bool(extension and extension[0])
         except Exception:
             connected = False
             schema_ready = False
@@ -74,6 +76,10 @@ def _normalize_dsn(dsn: str | None) -> str | None:
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(query), parsed.fragment))
 
 
+# Concurrent CREATE/ALTER statements from worker threads can fail in PostgreSQL.
+_schema_lock = threading.Lock()
+
+
 class PgVectorStore:
     """Small pgvector adapter; construction fails clearly when not configured."""
 
@@ -91,6 +97,10 @@ class PgVectorStore:
             raise RuntimeError("pgvector storage requires: pip install 'biolab-mcp[pgvector]'") from exc
         self.conn = psycopg.connect(self.dsn)
     def ensure_schema(self) -> None:
+        with _schema_lock:
+            self._ensure_schema()
+
+    def _ensure_schema(self) -> None:
         with self.conn.cursor() as cur:
             cur.execute("CREATE EXTENSION IF NOT EXISTS vector")
             cur.execute(

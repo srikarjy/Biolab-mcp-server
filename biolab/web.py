@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
@@ -100,8 +101,12 @@ OPENAPI_SCHEMA = {
         "/v1/inferences/{inference_run_id}/flush": {"post": {"summary": "Flush disposable parser chunks"}},
         "/v1/parser/parse": {"post": {"summary": "Parse a PDF through the configured Hugging Face parser"}},
         "/v1/projects/{project_id}/parser-runs": {"get": {"summary": "List parsed documents in a project folder"}},
-        "/v1/projects/{project_id}/retrievals": {"get": {"summary": "List MCP papers selected for a project"}},
-        "/v1/projects/{project_id}/retrievals/{retrieval_id}/parse": {"post": {"summary": "Parse a selected MCP paper into the project"}},
+        "/v1/projects/{project_id}/retrievals": {"get": {"summary": "List MCP papers selected for a project"}, "post": {"summary": "Select a preserved paper for a project"}},
+        "/v1/projects/{project_id}/retrievals/{retrieval_id}/fulltext": {"get": {"summary": "Download preserved open-access full text", "parameters": [{"name": "format", "in": "query", "required": False, "schema": {"type": "string", "enum": ["txt", "xml"], "default": "txt"}}]}},
+        "/v1/parser/runs/{parser_run_id}/accept": {"post": {"summary": "Accept and index every unreviewed passage of a parsed paper"}},
+        "/v1/projects/{project_id}/rag/answer/export": {"post": {"summary": "Download one grounded answer with its cited passages"}},
+        "/v1/projects/{project_id}/audit": {"get": {"summary": "Verify and list the project audit chain"}},
+        "/v1/projects/{project_id}/retrievals/{retrieval_id}/parse": {"post": {"summary": "Parse a selected MCP paper into the project", "requestBody": {"content": {"application/json": {"schema": {"type": "object", "properties": {"full_text": {"type": "boolean", "default": False}}}}}}}},
         "/v1/projects/{project_id}/rag/search": {"post": {"summary": "Search project-scoped parsed RAG chunks"}},
         "/v1/projects/{project_id}/rag/answer": {"post": {"summary": "Return an extractive answer grounded in project RAG chunks"}},
         "/v1/projects/{project_id}/rag/notes": {"get": {"summary": "List saved project RAG notes"}, "post": {"summary": "Save an important RAG note"}},
@@ -132,7 +137,7 @@ OPENAPI_SCHEMA = {
         "/v1/projects/{project_id}/graph/nodes/{node_id}/expand": {"get": {"summary": "Expand an accepted graph node"}},
         "/v1/projects/{project_id}/graph/entities/{entity_id}/trace": {"get": {"summary": "Trace graph provenance"}},
         "/v1/projects/{project_id}/graph/stats": {"get": {"summary": "Get graph counts and fingerprint"}},
-        "/v1/projects/{project_id}/graph/extract": {"post": {"summary": "Extract cited pending graph proposals from an accepted parser run"}},
+        "/v1/projects/{project_id}/graph/extract": {"post": {"summary": "Extract cited pending graph proposals from an accepted parser run", "requestBody": {"required": True, "content": {"application/json": {"schema": {"type": "object", "required": ["parser_run_id"], "properties": {"parser_run_id": {"type": "string"}, "extractor": {"type": "string", "enum": ["deterministic", "pubtator3"], "default": "deterministic"}}}}}}}},
         "/v1/projects/{project_id}/save-reviewed": {"post": {"summary": "Save accepted ranking candidates to project evidence"}},
         "/v1/collections": {
             "get": {"summary": "List evidence collections"},
@@ -815,6 +820,13 @@ def _record_payload(record) -> dict:
     }
 
 
+def _hidden_project(request: Request, project_id: str) -> JSONResponse | None:
+    """404 for a project the caller cannot access, so its existence is not revealed."""
+    if workspace.has_project_access(request.app.state.conn, project_id, auth.request_identity(request)):
+        return None
+    return JSONResponse({"error": "project not found"}, status_code=404)
+
+
 async def dashboard(_request: Request) -> HTMLResponse:
     return HTMLResponse(DASHBOARD_HTML)
 
@@ -996,6 +1008,8 @@ async def inference_flush(request: Request) -> JSONResponse:
 async def parser_parse(request: Request) -> JSONResponse:
     try:
         payload = await request.json()
+        if isinstance(payload, dict) and payload.get("project_id") and (hidden := _hidden_project(request, str(payload["project_id"]))):
+            return hidden
         result = document_parser.create_parser_run(
             request.app.state.conn, _decode_document_payload(payload.get("content_base64", "")),
             str(payload.get("filename", "document.pdf")), auth.request_identity(request), str(payload.get("project_id")) if payload.get("project_id") else None,
@@ -1044,8 +1058,15 @@ async def parse_project_retrieval(request: Request) -> JSONResponse:
         payload = json.loads(body) if body else {}
         if not isinstance(payload, dict):
             return JSONResponse({"error": "request body must be a JSON object"}, status_code=400)
+        full_text = payload.get("full_text") is True
+        options = {}
+        record = document_parser.pending_download(request.app.state.conn, project_id, retrieval_id, owner_id) if full_text else None
+        if record is not None:
+            # Only the download leaves this thread; every database statement stays on it.
+            found = await run_in_threadpool(fulltext.download, record)
+            options["fetch"] = lambda _record: found
         result = document_parser.create_parser_run_from_retrieval(
-            request.app.state.conn, project_id, retrieval_id, owner_id, full_text=payload.get("full_text") is True
+            request.app.state.conn, project_id, retrieval_id, owner_id, full_text=full_text, **options
         )
         if not result["reused"]:
             audit.record(request.app.state.conn, project_id, "paper_parsed", "parser_run", result["parser_run_id"], owner_id, {"retrieval_id": retrieval_id, "block_count": result.get("block_count", 0), "content_level": result["content_level"]})
@@ -1063,7 +1084,12 @@ async def parser_accept_pending(request: Request) -> JSONResponse:
     parser_run_id = request.path_params["parser_run_id"]
     owner_id = auth.request_identity(request)
     try:
-        result = document_parser.accept_pending_blocks(request.app.state.conn, parser_run_id, owner_id)
+        job = document_parser.pending_index(request.app.state.conn, parser_run_id, owner_id)
+        options: dict = {}
+        if job is not None:
+            status = await run_in_threadpool(rag.index_parser_blocks, *job)
+            options = {"job": job, "index": lambda *_args: status}
+        result = document_parser.accept_pending_blocks(request.app.state.conn, parser_run_id, owner_id, **options)
     except ValueError:
         return JSONResponse({"error": "parser run not found"}, status_code=404)
     run = document_parser.get_parser_run(request.app.state.conn, parser_run_id)
@@ -1128,8 +1154,8 @@ async def project_rag_search(request: Request) -> JSONResponse:
     return JSONResponse(result)
 
 
-def _answer_question(conn, project_id: str, owner_id: str, payload: dict) -> dict:
-    """Answer from reviewed blocks, then cache, audit and log the question."""
+def _answer_question(conn, project_id: str, owner_id: str, payload: dict, *, log_question: bool = True) -> dict:
+    """Answer from reviewed blocks, cache it and, unless told otherwise, log the question."""
     sections = payload.get("sections")
     if sections is not None and (not isinstance(sections, list) or not all(isinstance(section, str) for section in sections)):
         raise ValueError("sections must be a list of strings")
@@ -1155,8 +1181,9 @@ def _answer_question(conn, project_id: str, owner_id: str, payload: dict) -> dic
             conn.execute("INSERT OR REPLACE INTO rag_query_cache (project_id, question_key, question, result_json, created_at, embedding_model) VALUES (?, ?, ?, ?, datetime('now'), ?)", (project_id, question_key, question, json.dumps(result), rag.embedding_client.model_name()))
     else:
         result["cached"] = True
-    audit.record(conn, project_id, "rag_answered", "project", project_id, owner_id, {"question": question, "grounded": result.get("grounded", False), "cached": bool(cached), "graph_edge_ids": [item.get("edge_id") for item in result.get("graph_context", [])]})
-    workspace.record_query(conn, project_id, question, "answer", bool(cached), result.get("status", ""), owner_id)
+    if log_question:
+        audit.record(conn, project_id, "rag_answered", "project", project_id, owner_id, {"question": question, "grounded": result.get("grounded", False), "cached": bool(cached), "graph_edge_ids": [item.get("edge_id") for item in result.get("graph_context", [])]})
+        workspace.record_query(conn, project_id, question, "answer", bool(cached), result.get("status", ""), owner_id)
     conn.commit()
     return result
 
@@ -1182,7 +1209,7 @@ async def project_rag_answer_export(request: Request) -> Response:
         return JSONResponse({"error": "project not found"}, status_code=404)
     try:
         payload = await request.json()
-        result = _answer_question(request.app.state.conn, project_id, owner_id, payload)
+        result = _answer_question(request.app.state.conn, project_id, owner_id, payload, log_question=False)
         if not result.get("grounded"):
             return JSONResponse({"error": "there is no grounded answer to download for this question"}, status_code=409)
         content = papers.render_answer(request.app.state.conn, project_id, str(payload.get("question", "")).strip(), result).encode("utf-8")
@@ -1191,7 +1218,11 @@ async def project_rag_answer_export(request: Request) -> Response:
     except RuntimeError as exc:
         return JSONResponse({"error": str(exc)}, status_code=503)
     exports.record_export(request.app.state.conn, project_id, "answer-markdown", content, owner_id)
-    audit.record(request.app.state.conn, project_id, "answer_downloaded", "project", project_id, owner_id, {"size_bytes": len(content)})
+    audit.record(request.app.state.conn, project_id, "answer_downloaded", "project", project_id, owner_id, {
+        "question": str(payload.get("question", "")).strip(), "size_bytes": len(content), "cached": result["cached"],
+        "block_ids": [citation.get("block_id") for citation in result.get("citations", [])],
+        "graph_edge_ids": [item.get("edge_id") for item in result.get("graph_context", [])],
+    })
     request.app.state.conn.commit()
     return Response(content, media_type="text/markdown; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="biolab-answer.md"'})
 
@@ -1235,10 +1266,13 @@ async def parser_download(request: Request) -> Response:
 async def parser_block_review(request: Request) -> JSONResponse:
     try:
         payload = await request.json()
-        result = document_parser.review_block(
-            request.app.state.conn, request.path_params["parser_run_id"], request.path_params["block_id"],
-            str(payload.get("review_state", "")), auth.request_identity(request), str(payload.get("note", "")),
-        )
+        target = (request.path_params["parser_run_id"], request.path_params["block_id"], str(payload.get("review_state", "")), auth.request_identity(request))
+        options: dict = {}
+        job = document_parser.pending_block_index(request.app.state.conn, *target)
+        if job is not None:
+            status = await run_in_threadpool(rag.index_parser_blocks, *job[0])
+            options = {"index": lambda *_args: status, "seen_state": job[1]}
+        result = document_parser.review_block(request.app.state.conn, *target, str(payload.get("note", "")), **options)
         run = document_parser.get_parser_run(request.app.state.conn, request.path_params["parser_run_id"])
         if run and run.get("project_id"):
             audit.record(request.app.state.conn, run["project_id"], "parser_block_reviewed", "parsed_block", request.path_params["block_id"], auth.request_identity(request), {"review_state": result.get("review_state", "")})
@@ -1403,6 +1437,8 @@ async def project_graph_proposals(request: Request) -> JSONResponse:
 
 
 async def project_graph_review(request: Request) -> JSONResponse:
+    if not graph.proposal_in_project(request.app.state.conn, request.path_params["proposal_id"], request.path_params["project_id"]):
+        return JSONResponse({"error": "graph proposal not found"}, status_code=404)
     try:
         payload = await request.json()
         result = graph.review_proposal(
@@ -1447,7 +1483,7 @@ async def project_graph_stats(request: Request) -> JSONResponse:
     return JSONResponse(result)
 
 
-def _extract_graph(conn, project_id: str, owner_id: str, payload: dict) -> dict:
+def _extract_graph(conn, project_id: str, owner_id: str, payload: dict, fetched: dict | None = None) -> dict:
     """Run the chosen extractor on a parser run that belongs to this project."""
     extractors = {"deterministic": graph.extract_parser_run, "pubtator3": pubtator.extract_parser_run}
     extract = extractors.get(str(payload.get("extractor", "deterministic")))
@@ -1457,16 +1493,23 @@ def _extract_graph(conn, project_id: str, owner_id: str, payload: dict) -> dict:
     run = conn.execute("SELECT project_id FROM parser_runs WHERE parser_run_id = ?", (parser_run_id,)).fetchone()
     if run is None or run[0] != project_id:
         raise ValueError("parser run not found")
-    return extract(conn, parser_run_id, owner_id=owner_id)
+    options = {"fetched": fetched} if fetched is not None else {}
+    return extract(conn, parser_run_id, owner_id=owner_id, **options)
 
 
 async def project_graph_extract(request: Request) -> JSONResponse:
+    project_id = request.path_params["project_id"]
+    owner_id = auth.request_identity(request)
     try:
         payload = await request.json()
-        result = _extract_graph(
-            request.app.state.conn, request.path_params["project_id"],
-            auth.request_identity(request), payload,
-        )
+        conn = request.app.state.conn
+        fetched = None
+        parser_run_id = str(payload.get("parser_run_id", ""))
+        run = conn.execute("SELECT project_id FROM parser_runs WHERE parser_run_id = ?", (parser_run_id,)).fetchone()
+        if payload.get("extractor") == "pubtator3" and run is not None and run[0] == project_id:
+            urls = pubtator.pending_requests(conn, parser_run_id, owner_id)
+            fetched = await run_in_threadpool(pubtator.download, urls)
+        result = _extract_graph(conn, project_id, owner_id, payload, fetched)
     except (AttributeError, TypeError, ValueError, json.JSONDecodeError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     except RuntimeError as exc:
@@ -1556,7 +1599,8 @@ async def project_zotero_import(request: Request) -> JSONResponse:
     owner_id = auth.request_identity(request)
     try:
         payload = await request.json()
-        result = zotero.import_items(request.app.state.conn, project_id, payload.get("items") if isinstance(payload, dict) else None, owner_id)
+        items = payload.get("items") if isinstance(payload, dict) else None
+        result = zotero.import_items(request.app.state.conn, project_id, items if isinstance(items, list) else [], owner_id)
     except (TypeError, ValueError, json.JSONDecodeError) as exc:
         return JSONResponse({"error": str(exc)}, status_code=400)
     audit.record(request.app.state.conn, project_id, "zotero_imported", "project", project_id, owner_id, {"imported_count": result["imported_count"], "duplicate_count": result["duplicate_count"], "metadata_only": True})
@@ -1791,6 +1835,7 @@ class RestApiKeyAuthMiddleware:
             metrics["rate_limit_rejections"] += 1
 
     async def __call__(self, scope, receive, send):  # noqa: PLR0911, PLR0915 - auth and idempotency are one ASGI boundary
+        response: Response
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -1898,9 +1943,10 @@ class RestApiKeyAuthMiddleware:
         token = auth.current_identity.set(identity)
         try:
             await self.app(scope, replay_receive, send_capture)
-            if idempotency_key and request_hash and captured_status is not None:
+            # Server errors are not preserved, so a retry with the same key runs again.
+            if idempotency_key and request_hash and captured_status is not None and captured_status < 500:
                 scope["app"].state.conn.execute(
-                    "INSERT INTO idempotency_keys "
+                    "INSERT OR IGNORE INTO idempotency_keys "
                     "(actor_id, idempotency_key, method, path, request_hash, status_code, response_headers, response_body, created_at) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
@@ -1920,9 +1966,21 @@ class RestApiKeyAuthMiddleware:
             auth.current_identity.reset(token)
 
 
+def _project_scoped(route: Route) -> Route:
+    """Apply the project access check to every route under one project."""
+    if not route.path.startswith("/v1/projects/{project_id}"):
+        return route
+    handler = route.endpoint
+
+    async def endpoint(request: Request) -> Response:
+        return _hidden_project(request, request.path_params["project_id"]) or await handler(request)
+
+    return Route(route.path, endpoint, methods=sorted(route.methods or {"GET"}), name=route.name)
+
+
 def api_routes() -> list[Route]:
     """Return dashboard and REST routes for standalone or MCP-hosted use."""
-    return [
+    routes = [
         *a2a.a2a_routes(),
         Route("/", dashboard),
         Route("/projects/{project_id}", project_page),
@@ -1985,6 +2043,7 @@ def api_routes() -> list[Route]:
         Route("/v1/claims/{claim_id}/evidence", claim_evidence, methods=["POST"]),
         Route("/v1/claims/{claim_id}", claim_trace),
     ]
+    return [_project_scoped(route) for route in routes]
 
 
 def create_app(db_path: str | Path = "biolab.db", require_auth: bool = True) -> Starlette:

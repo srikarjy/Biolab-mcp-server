@@ -317,6 +317,11 @@ def _review_context(conn: Any, proposal: dict[str, Any]) -> dict[str, Any]:
     return context
 
 
+def proposal_in_project(conn: Any, proposal_id: str, project_id: str) -> bool:
+    proposal = _proposal_row(conn, proposal_id)
+    return proposal is not None and proposal["project_id"] == project_id
+
+
 def review_proposal(conn: Any, proposal_id: str, *, owner_id: str, decision: str, reviewer_role: str, reason: str = "", edited_value: dict[str, Any] | None = None) -> dict[str, Any]:
     """Append a review and update the pending projection with enforced gates."""
     if decision not in REVIEW_DECISIONS:

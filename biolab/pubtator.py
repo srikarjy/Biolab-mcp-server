@@ -79,9 +79,8 @@ def _document(raw: str, pmid: str) -> dict[str, Any]:
         raise ValueError("PubTator3 returned no usable annotation for this paper") from exc
 
 
-def _load(conn: Any, parent_id: str, pmid: str, full: bool, agent_id: str) -> tuple[dict[str, Any], str]:
-    """Return one annotation document, preserving the raw response in the ledger first."""
-    mode = "full" if full else "abstract"
+def _preserved(conn: Any, parent_id: str, pmid: str, mode: str) -> tuple[str, str] | None:
+    """(retrieval_id, raw response) already in the ledger for this paper and mode."""
     rows = conn.execute(
         "SELECT retrieval_id, raw_response, source_metadata FROM retrievals WHERE source = ? AND external_id = ?",
         (SOURCE, pmid),
@@ -89,9 +88,27 @@ def _load(conn: Any, parent_id: str, pmid: str, full: bool, agent_id: str) -> tu
     for retrieval_id, raw, metadata in rows:
         saved = json.loads(metadata)
         if saved.get("parent_retrieval_id") == parent_id and saved.get("mode") == mode:
-            return _document(raw, pmid), retrieval_id
-    query = {"pmids": pmid} | ({"full": "true"} if full else {})
-    raw = _get(f"{API_URL}?{urlencode(query)}").decode("utf-8", "replace")
+            return retrieval_id, raw
+    return None
+
+
+def _url(pmid: str, mode: str) -> str:
+    query = {"pmids": pmid} | ({"full": "true"} if mode == "full" else {})
+    return f"{API_URL}?{urlencode(query)}"
+
+
+def download(urls: dict[str, str]) -> dict[str, str]:
+    """Fetch raw responses by mode. Touches no database, so it can run in a worker thread."""
+    return {mode: _get(url).decode("utf-8", "replace") for mode, url in urls.items()}
+
+
+def _load(conn: Any, parent_id: str, pmid: str, full: bool, agent_id: str, fetched: dict[str, str]) -> tuple[dict[str, Any], str]:
+    """Return one annotation document, preserving the raw response in the ledger first."""
+    mode = "full" if full else "abstract"
+    saved = _preserved(conn, parent_id, pmid, mode)
+    if saved:
+        return _document(saved[1], pmid), saved[0]
+    raw = fetched[mode] if mode in fetched else download({mode: _url(pmid, mode)})[mode]
     document = _document(raw, pmid)
     record = retrieval_log.write_retrieval(
         conn, query_text=f"PubTator3 {mode} annotation for {pmid}", external_id=pmid, agent_id=agent_id,
@@ -184,9 +201,7 @@ def _eligible_paper(conn: Any, parser_run_id: str, owner_id: str) -> tuple[str, 
     return project_id, retrieval_id, pmid
 
 
-def extract_parser_run(conn: Any, parser_run_id: str, *, owner_id: str) -> dict[str, Any]:
-    """Create pending, cited proposals for one parsed PubMed paper."""
-    project_id, retrieval_id, pmid = _eligible_paper(conn, parser_run_id, owner_id)
+def _accepted_blocks(conn: Any, parser_run_id: str) -> list[tuple]:
     blocks = conn.execute(
         """SELECT block_id, page_number, section_name, text, content_hash
            FROM parsed_blocks WHERE parser_run_id = ? AND review_state = 'accepted'
@@ -195,9 +210,23 @@ def extract_parser_run(conn: Any, parser_run_id: str, *, owner_id: str) -> dict[
     ).fetchall()
     if not blocks:
         raise ValueError("no accepted parser blocks available for extraction")
+    return blocks
 
-    full, full_ledger = _load(conn, retrieval_id, pmid, True, owner_id)
-    abstract, abstract_ledger = _load(conn, retrieval_id, pmid, False, owner_id)
+
+def pending_requests(conn: Any, parser_run_id: str, owner_id: str) -> dict[str, str]:
+    """URLs by mode still to be fetched for a run that passes every check."""
+    _, retrieval_id, pmid = _eligible_paper(conn, parser_run_id, owner_id)
+    _accepted_blocks(conn, parser_run_id)
+    return {mode: _url(pmid, mode) for mode in ("full", "abstract") if not _preserved(conn, retrieval_id, pmid, mode)}
+
+
+def extract_parser_run(conn: Any, parser_run_id: str, *, owner_id: str, fetched: dict[str, str] | None = None) -> dict[str, Any]:
+    """Create pending, cited proposals for one parsed PubMed paper."""
+    project_id, retrieval_id, pmid = _eligible_paper(conn, parser_run_id, owner_id)
+    blocks = _accepted_blocks(conn, parser_run_id)
+
+    full, full_ledger = _load(conn, retrieval_id, pmid, True, owner_id, fetched or {})
+    abstract, abstract_ledger = _load(conn, retrieval_id, pmid, False, owner_id, fetched or {})
 
     extraction = _Extraction(conn, project_id, parser_run_id, str(uuid.uuid4()), owner_id)
     conn.execute(

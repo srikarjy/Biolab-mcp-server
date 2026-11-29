@@ -10,6 +10,7 @@ import json
 import re
 import uuid
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -20,6 +21,7 @@ from defusedxml.common import DefusedXmlException
 
 from biolab import retrieval_log
 from biolab.http_retry import urlopen_with_retry
+from biolab.models import RetrievalRecord
 
 API_ROOT = "https://www.ebi.ac.uk/europepmc/webservices/rest"
 SOURCE = "europepmc_fulltext"
@@ -161,43 +163,58 @@ def preserved_full_text(conn: Any, retrieval_id: str) -> str:
     return row[0] if row else ""
 
 
-def acquire(conn: Any, retrieval_id: str, agent_id: str) -> dict[str, Any] | None:
-    """Return parsed full text for a preserved paper, or None if not openly available.
+def download(record: RetrievalRecord) -> dict[str, Any] | None:
+    """Find and fetch the open-access full text of a preserved paper.
 
-    XML already preserved with the retrieval is reused. Anything fetched here is
-    written to the ledger first, so the parsed text is always traceable.
-    Raises FullTextUnavailableError when availability cannot be determined.
+    Touches no database, so it is safe to run in a worker thread. Returns None
+    when no full text is openly available, and raises FullTextUnavailableError
+    when that cannot be determined.
     """
-    record = retrieval_log.get_retrieval(conn, retrieval_id)
-    if record is None or record.source not in {"pubmed", "europepmc"}:
+    if record.source not in {"pubmed", "europepmc"}:
         return None
     blocks = jats_blocks(record.raw_response) if record.source == "europepmc" and record.raw_response else []
     if blocks:
-        xml, ledger_id = record.raw_response, record.retrieval_id
-        pmcid = record.external_id
+        return {"pmcid": record.external_id, "xml": record.raw_response, "blocks": blocks, "preserved": True}
+    pmcid = resolve_pmcid(record.external_id)
+    if pmcid is None:
+        return None
+    body = _get(f"{API_ROOT}/{pmcid}/fullTextXML")
+    if body is None:
+        return None
+    xml = body.decode("utf-8", "replace")
+    blocks = jats_blocks(xml)
+    return {"pmcid": pmcid, "xml": xml, "blocks": blocks, "preserved": False} if blocks else None
+
+
+def preserve(conn: Any, record: RetrievalRecord, found: dict[str, Any], agent_id: str) -> dict[str, Any]:
+    """Write fetched XML to the ledger, so parsed text is always traceable."""
+    pmcid, xml = found["pmcid"], found["xml"]
+    if found["preserved"]:
+        ledger_id = record.retrieval_id
     else:
-        resolved = resolve_pmcid(record.external_id)
-        if resolved is None:
-            return None
-        pmcid = resolved
-        body = _get(f"{API_ROOT}/{pmcid}/fullTextXML")
-        if body is None:
-            return None
-        xml = body.decode("utf-8", "replace")
-        blocks = jats_blocks(xml)
-        if not blocks:
-            return None
         snapshot = json.loads(record.snapshot)
-        saved = retrieval_log.write_retrieval(
+        ledger_id = retrieval_log.write_retrieval(
             conn, query_text=f"full text for {record.source}:{record.external_id}",
             external_id=pmcid, agent_id=agent_id, source=SOURCE,
             source_metadata={"parent_retrieval_id": record.retrieval_id, "pmcid": pmcid},
             raw_response=xml, snapshot={"title": snapshot.get("title", ""), "pmcid": pmcid},
-        )
-        ledger_id = saved.retrieval_id
+        ).retrieval_id
+    blocks = found["blocks"]
     for block in blocks:
         block["metadata"] = {"pmcid": pmcid, "fulltext_retrieval_id": ledger_id}
     return {"pmcid": pmcid, "fulltext_retrieval_id": ledger_id, "xml": xml, "blocks": blocks}
+
+
+def acquire(
+    conn: Any, retrieval_id: str, agent_id: str,
+    fetch: Callable[[RetrievalRecord], dict[str, Any] | None] = download,
+) -> dict[str, Any] | None:
+    """Return preserved, parsed full text for a paper, or None if not openly available."""
+    record = retrieval_log.get_retrieval(conn, retrieval_id)
+    if record is None:
+        return None
+    found = fetch(record)
+    return preserve(conn, record, found, agent_id) if found else None
 
 
 def plain_text(xml: str) -> str:

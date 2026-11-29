@@ -6,10 +6,11 @@ import hashlib
 import json
 import re
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from biolab import fulltext, hf_parser, rag, workspace
+from biolab import fulltext, hf_parser, rag, retrieval_log, workspace
 
 SECTION_NAMES = ("title", "abstract", "introduction", "methods", "results", "discussion", "conclusion", "table", "figure_caption", "references", "unknown")
 REVIEW_STATES = {"pending", "accepted", "excluded"}
@@ -80,13 +81,8 @@ def _store_run(conn: Any, parsed: dict[str, Any], filename: str, created_by: str
     return {"parser_run_id": run_id, "project_id": project_id, "document_id": document_id, "retrieval_id": retrieval_id, "filename": filename, "parser_model": parsed["parser_model"], "source_hash": parsed["source_hash"], "status": parsed["status"], "block_count": parsed["block_count"], "created_by": created_by, "created_at": created_at, "blocks": parsed["blocks"], "vector_status": vector_status}
 
 
-def create_parser_run_from_retrieval(conn: Any, project_id: str, retrieval_id: str, created_by: str, full_text: bool = False) -> dict[str, Any]:
-    """Parse a preserved retrieval into a project, once.
-
-    With ``full_text`` the open-access article is parsed when one exists. The
-    result's ``content_level`` says what was actually parsed, and ``reused``
-    says an earlier run was returned instead of creating a duplicate.
-    """
+def _parse_preflight(conn: Any, project_id: str, retrieval_id: str, created_by: str) -> tuple[Any, Any]:
+    """Check access and return (preserved record, newest run of it in this project)."""
     if not workspace.has_project_access(conn, project_id, created_by):
         raise ValueError("project access denied")
     record = conn.execute(
@@ -106,9 +102,37 @@ def create_parser_run_from_retrieval(conn: Any, project_id: str, retrieval_id: s
            ORDER BY parser_model = ? DESC, created_at DESC LIMIT 1""",
         (project_id, retrieval_id, fulltext.PARSER_MODEL),
     ).fetchone()
-    if existing and (not full_text or existing[1] == fulltext.PARSER_MODEL):
+    return record, existing
+
+
+def _reusable(existing: Any, full_text: bool) -> bool:
+    return bool(existing) and (not full_text or existing[1] == fulltext.PARSER_MODEL)
+
+
+def pending_download(conn: Any, project_id: str, retrieval_id: str, created_by: str) -> Any:
+    """The record whose full text must be fetched before parsing, or None.
+
+    Lets a server fetch outside its database thread and pass the result back to
+    ``create_parser_run_from_retrieval``, which repeats every check.
+    """
+    _, existing = _parse_preflight(conn, project_id, retrieval_id, created_by)
+    return None if _reusable(existing, True) else retrieval_log.get_retrieval(conn, retrieval_id)
+
+
+def create_parser_run_from_retrieval(
+    conn: Any, project_id: str, retrieval_id: str, created_by: str, full_text: bool = False,
+    fetch: Callable[[Any], dict[str, Any] | None] = fulltext.download,
+) -> dict[str, Any]:
+    """Parse a preserved retrieval into a project, once.
+
+    With ``full_text`` the open-access article is parsed when one exists. The
+    result's ``content_level`` says what was actually parsed, and ``reused``
+    says an earlier run was returned instead of creating a duplicate.
+    """
+    record, existing = _parse_preflight(conn, project_id, retrieval_id, created_by)
+    if _reusable(existing, full_text):
         return _reused_run(conn, existing[0])
-    article = fulltext.acquire(conn, retrieval_id, created_by) if full_text else None
+    article = fulltext.acquire(conn, retrieval_id, created_by, fetch) if full_text else None
     if article:
         parsed = {
             "parser_model": fulltext.PARSER_MODEL, "status": "succeeded-local",
@@ -140,30 +164,56 @@ def _reused_run(conn: Any, parser_run_id: str) -> dict[str, Any]:
     return run | {"content_level": content_level(run["parser_model"]), "reused": True}
 
 
-def accept_pending_blocks(conn: Any, parser_run_id: str, reviewed_by: str) -> dict[str, Any]:
-    """Accept every still-pending block of one paper in a single reviewer action.
-
-    Excluded blocks stay excluded. Blocks are marked accepted only after the
-    vector index confirms them.
-    """
+def pending_index(conn: Any, parser_run_id: str, reviewed_by: str) -> tuple[Any, ...] | None:
+    """Arguments for indexing every still-pending block, or None if there are none."""
     run = assert_run_access(conn, parser_run_id, reviewed_by)
     if not run["project_id"]:
         raise ValueError("project required for project-scoped RAG")
-    pending = [block for block in run["blocks"] if block["review_state"] == "pending"]
+    pending = [block | {"review_state": "accepted"} for block in run["blocks"] if block["review_state"] == "pending"]
     if not pending:
-        return {"parser_run_id": parser_run_id, "accepted_blocks": 0, "vector_status": {"status": "nothing_pending", "indexed_blocks": 0}}
-    vector_status = rag.index_parser_blocks(
-        run["project_id"], run["document_id"] or parser_run_id, parser_run_id,
-        [block | {"review_state": "accepted"} for block in pending],
-    )
+        return None
+    return run["project_id"], run["document_id"] or parser_run_id, parser_run_id, pending
+
+
+def accept_pending_blocks(
+    conn: Any, parser_run_id: str, reviewed_by: str,
+    index: Callable[..., dict[str, Any]] | None = None, job: tuple[Any, ...] | None = None,
+) -> dict[str, Any]:
+    """Accept every still-pending block of one paper in a single reviewer action.
+
+    Excluded blocks stay excluded, including ones excluded while ``index`` was
+    running. Blocks are marked accepted only after the vector index confirms them.
+    ``job`` is what ``pending_index`` returned before ``index`` ran elsewhere.
+    """
+    if job is None:
+        job = pending_index(conn, parser_run_id, reviewed_by)
+    else:
+        assert_run_access(conn, parser_run_id, reviewed_by)
+    nothing = {"parser_run_id": parser_run_id, "accepted_blocks": 0, "vector_status": {"status": "nothing_pending", "indexed_blocks": 0}}
+    if job is None:
+        return nothing
+    vector_status = (index or rag.index_parser_blocks)(*job)
     if vector_status.get("status") != "active":
         return {"parser_run_id": parser_run_id, "accepted_blocks": 0, "vector_status": vector_status}
-    conn.executemany(
-        "UPDATE parsed_blocks SET review_state = 'accepted' WHERE block_id = ?",
-        [(block["block_id"],) for block in pending],
-    )
+    accepted = 0
+    for block in job[3]:
+        accepted += conn.execute(
+            "UPDATE parsed_blocks SET review_state = 'accepted' WHERE block_id = ? AND review_state = 'pending'",
+            (block["block_id"],),
+        ).rowcount
     conn.commit()
-    return {"parser_run_id": parser_run_id, "accepted_blocks": len(pending), "vector_status": vector_status}
+    # A block excluded during indexing must not keep the vector written afterwards.
+    for block in job[3]:
+        if _review_state(conn, block["block_id"]) == "excluded":
+            rag.flush_parser_block(block["block_id"])
+    if not accepted:
+        return nothing
+    return {"parser_run_id": parser_run_id, "accepted_blocks": accepted, "vector_status": vector_status}
+
+
+def _review_state(conn: Any, block_id: str) -> str:
+    row = conn.execute("SELECT review_state FROM parsed_blocks WHERE block_id = ?", (block_id,)).fetchone()
+    return row[0] if row else ""
 
 
 def get_parser_run(conn: Any, parser_run_id: str) -> dict[str, Any] | None:
@@ -217,16 +267,47 @@ def project_corpus_fingerprint(conn: Any, project_id: str) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def review_block(conn: Any, parser_run_id: str, block_id: str, review_state: str, reviewed_by: str, note: str = "") -> dict[str, Any]:
+def _review_target(conn: Any, parser_run_id: str, block_id: str, review_state: str, reviewed_by: str) -> tuple[dict[str, Any], Any]:
     if review_state not in REVIEW_STATES - {"pending"}:
         raise ValueError("review_state must be accepted or excluded")
     run = assert_run_access(conn, parser_run_id, reviewed_by)
-    row = conn.execute("SELECT block_id, page_number, block_type, section_name, text, metadata, content_hash FROM parsed_blocks WHERE parser_run_id = ? AND block_id = ?", (parser_run_id, block_id)).fetchone()
+    row = conn.execute("SELECT block_id, page_number, block_type, section_name, text, metadata, content_hash, review_state, review_note FROM parsed_blocks WHERE parser_run_id = ? AND block_id = ?", (parser_run_id, block_id)).fetchone()
     if row is None:
         raise ValueError("parsed block not found")
+    return run, row
+
+
+def _block_index_args(run: dict[str, Any], row: Any) -> tuple[Any, ...]:
+    block = {"block_id": row[0], "page_number": row[1], "block_type": row[2], "section_name": row[3], "text": row[4], "metadata": json.loads(row[5] or "{}"), "content_hash": row[6]}
+    return run["project_id"], run["document_id"] or run["parser_run_id"], run["parser_run_id"], [block]
+
+
+def pending_block_index(conn: Any, parser_run_id: str, block_id: str, review_state: str, reviewed_by: str) -> tuple[tuple[Any, ...], str] | None:
+    """(indexing arguments, current state) if this review needs the vector index."""
+    run, row = _review_target(conn, parser_run_id, block_id, review_state, reviewed_by)
+    if review_state != "accepted" or not run["project_id"]:
+        return None
+    return _block_index_args(run, row), row[7]
+
+
+def review_block(
+    conn: Any, parser_run_id: str, block_id: str, review_state: str, reviewed_by: str, note: str = "",
+    index: Callable[..., dict[str, Any]] | None = None, seen_state: str | None = None,
+) -> dict[str, Any]:
+    """Accept or exclude one block.
+
+    ``seen_state`` is the state observed before ``index`` ran elsewhere. If the
+    block has been reviewed since, the newer decision stands.
+    """
+    run, row = _review_target(conn, parser_run_id, block_id, review_state, reviewed_by)
     vector_status = {"status": "not_indexed", "indexed_blocks": 0}
+    if seen_state is not None and row[7] not in {seen_state, review_state}:
+        if row[7] == "excluded":
+            rag.flush_parser_block(block_id)
+        superseded = {"status": "superseded", "reason": "the passage was reviewed again while it was being indexed", "indexed_blocks": 0}
+        return {"parser_run_id": parser_run_id, "block_id": block_id, "review_state": row[7], "review_note": row[8], "vector_status": superseded}
     if review_state == "accepted" and run["project_id"]:
-        vector_status = rag.index_parser_blocks(run["project_id"], run["document_id"] or run["parser_run_id"], parser_run_id, [{"block_id": row[0], "page_number": row[1], "block_type": row[2], "section_name": row[3], "text": row[4], "metadata": json.loads(row[5] or "{}"), "content_hash": row[6]}])
+        vector_status = (index or rag.index_parser_blocks)(*_block_index_args(run, row))
         if vector_status.get("status") != "active":
             return {"parser_run_id": parser_run_id, "block_id": block_id, "review_state": "pending", "review_note": "", "vector_status": vector_status}
     elif review_state == "accepted":
