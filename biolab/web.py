@@ -299,7 +299,11 @@ DASHBOARD_HTML = r"""<!doctype html>
       const id = record.retrieval_id;
       const title = plainTitle(snap.title || snap.name || snap.primary_accession || record.external_id);
       const pmid = ['pubmed', 'europepmc'].includes(record.source) && /^\d+$/.test(record.external_id) ? record.external_id : '';
-      const link = snap.url || snap.canonical_url
+      const trial = record.source === 'clinicaltrials' && /^NCT\d{8}$/.test(record.external_id)
+        ? `https://clinicaltrials.gov/study/${record.external_id}` : '';
+      const openArticle = record.source === 'europepmc' && /^PMC\d+$/.test(record.external_id)
+        ? `https://europepmc.org/articles/${record.external_id}` : '';
+      const link = snap.url || snap.canonical_url || trial || openArticle
         || (pmid ? `https://pubmed.ncbi.nlm.nih.gov/${pmid}/` : snap.doi ? `https://doi.org/${encodeURIComponent(snap.doi)}` : '');
       const rank = ranked ? `<strong>Rank ${ranked.rank} · ${(Number(ranked.score_total) * 100).toFixed(0)}% fit</strong>` : '';
       const list = values => values?.length ? values.map(value => escapeHtml(value.replaceAll('_', ' '))).join(', ') : 'none';

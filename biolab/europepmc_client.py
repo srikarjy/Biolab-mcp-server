@@ -1,7 +1,9 @@
 """Thin wrapper over the Europe PMC REST API. No logging, no DB access — see retrieval_log.py."""
 
 import hashlib
+import re
 import time
+import xml.etree.ElementTree as ET  # serializes already-parsed elements; parsing uses SafeET
 from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -10,10 +12,14 @@ from urllib.request import urlopen
 import defusedxml.ElementTree as SafeET  # parses untrusted network XML; guards against entity-expansion ("billion laughs") attacks
 
 SEARCH_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
-FETCH_URL_TEMPLATE = "https://www.ebi.ac.uk/europepmc/webservices/rest/{id}/fullTextXML"
 TIMEOUT_SECONDS = 15
 RETRIES = 3
 RETRY_BACKOFF_SECONDS = 1.0
+# Abstracts carry a little HTML. Only known tags are removed, so "p<0.05" survives.
+_BLOCK_TAGS = re.compile(r"</?(?:p|br|div|ul|ol|li)\b[^<>]*>", re.IGNORECASE)
+_HEADING_END = re.compile(r"\s*:?\s*</h\d>", re.IGNORECASE)
+_HEADING_START = re.compile(r"<h\d\b[^<>]*>", re.IGNORECASE)
+_INLINE_TAGS = re.compile(r"</?(?:i|b|u|em|strong|sup|sub|sc|span)\b[^<>]*>", re.IGNORECASE)
 
 
 def _urlopen_with_retry(url: str):
@@ -43,7 +49,7 @@ class EuropePMCArticle:
     pub_year: str
     pub_type: str
     abstract_text: str
-    full_text_xml: str  # empty when the article has no open full text — best effort
+    raw_xml: str  # this article's <result> element, as returned by the search
 
 
 def search(query: str, max_results: int) -> list:
@@ -52,23 +58,18 @@ def search(query: str, max_results: int) -> list:
         "query": query,
         "format": "xml",
         "pageSize": max_results,
-        "resultType": "lite",
+        "resultType": "core",  # "lite" omits abstracts
     })
     with _urlopen_with_retry(f"{SEARCH_URL}?{params}") as resp:
         root = SafeET.fromstring(resp.read())
     return root.findall(".//resultList/result")
 
 
-def fetch_full_text(article_id: str) -> str:
-    """Best-effort full-text fetch. Most Europe PMC records don't have open full text,
-    so a fetch failure here is expected, not an error worth propagating."""
-    params = urlencode({"format": "xml"})
-    url = FETCH_URL_TEMPLATE.format(id=article_id) + f"?{params}"
-    try:
-        with urlopen(url, timeout=TIMEOUT_SECONDS) as resp:
-            return resp.read().decode("utf-8")
-    except Exception:
-        return ""
+def _plain_text(markup: str) -> str:
+    text = _HEADING_END.sub(": ", markup)
+    text = _HEADING_START.sub(" ", text)
+    text = _BLOCK_TAGS.sub(" ", text)
+    return " ".join(_INLINE_TAGS.sub("", text).split())
 
 
 def search_and_fetch(query: str, max_results: int) -> list[EuropePMCArticle]:
@@ -83,13 +84,13 @@ def search_and_fetch(query: str, max_results: int) -> list[EuropePMCArticle]:
             doi=result.findtext("doi") or "",
             title=result.findtext("title") or "",
             author_string=result.findtext("authorString") or "",
-            journal_title=result.findtext("journalTitle") or "",
-            journal_iso_abbr=result.findtext("journalISOAbbr") or "",
-            issn=result.findtext("issn") or "",
+            journal_title=result.findtext("journalInfo/journal/title") or "",
+            journal_iso_abbr=result.findtext("journalInfo/journal/ISOAbbreviation") or "",
+            issn=result.findtext("journalInfo/journal/ISSN") or "",
             pub_year=result.findtext("pubYear") or "",
-            pub_type=result.findtext("pubType") or "",
-            abstract_text=result.findtext("abstractText") or "",
-            full_text_xml=fetch_full_text(article_id),
+            pub_type="; ".join(e.text for e in result.findall("pubTypeList/pubType") if e.text),
+            abstract_text=_plain_text(result.findtext("abstractText") or ""),
+            raw_xml=ET.tostring(result, encoding="unicode").strip(),
         ))
     return articles
 
@@ -112,7 +113,7 @@ def _parse_authors(author_string: str) -> list[dict]:
 
 
 def _parse_pub_types(pub_type: str) -> list[str]:
-    """Europe PMC mixes ';' and ',' as separators within the same field."""
+    """Split on ';' and ',', which Europe PMC uses as separators."""
     if not pub_type:
         return []
     result = []
@@ -144,16 +145,16 @@ def paper_to_retrieval_input(article: EuropePMCArticle) -> dict:
 
     # Europe PMC has no PubMed-style pub_status field; a hash of the raw response
     # stands in, so the source_metadata shape stays consistent across sources.
-    full_text_hash = hashlib.sha256(article.full_text_xml.encode("utf-8")).hexdigest()
+    raw_hash = hashlib.sha256(article.raw_xml.encode("utf-8")).hexdigest()
     source_metadata = {
         "medline_status": article.source,
-        "pub_status": full_text_hash[:32],
+        "pub_status": raw_hash[:32],
     }
 
     return {
         "source": "europepmc",
         "external_id": external_id,
         "source_metadata": source_metadata,
-        "raw_response": article.full_text_xml,
+        "raw_response": article.raw_xml,
         "snapshot": snapshot,
     }

@@ -93,7 +93,7 @@ def test_old_cached_answers_are_not_served_under_the_new_rule():
 def article(query, limit):
     return [europepmc_client.EuropePMCArticle(
         id="1", source="MED", pmid="1", doi="", title=query, author_string="", journal_title="J",
-        journal_iso_abbr="J", issn="", pub_year="2026", pub_type="", abstract_text="A", full_text_xml="<result/>",
+        journal_iso_abbr="J", issn="", pub_year="2026", pub_type="", abstract_text="A", raw_xml="<result/>",
     )]
 
 
