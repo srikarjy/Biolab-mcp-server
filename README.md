@@ -3,6 +3,12 @@
 [![CI](https://github.com/srikarjy/biolab-mcp-server/actions/workflows/ci.yml/badge.svg)](https://github.com/srikarjy/biolab-mcp-server/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-blue.svg)](pyproject.toml)
+[![Release](https://img.shields.io/github/v/release/srikarjy/Biolab-mcp-server)](https://github.com/srikarjy/Biolab-mcp-server/releases)
+[![MCP](https://img.shields.io/badge/protocol-MCP-6f42c1)](https://modelcontextprotocol.io)
+[![SQLite](https://img.shields.io/badge/storage-SQLite%20%7C%20libSQL-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org)
+[![PubMed](https://img.shields.io/badge/sources-PubMed%20%7C%20Europe%20PMC%20%7C%20ClinicalTrials.gov-0f766e)](https://pubmed.ncbi.nlm.nih.gov)
+[![Live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://biolab-a2a.vercel.app/)
+[![Used by Aletheia](https://img.shields.io/badge/used%20by-Aletheia-2563eb)](https://github.com/srikarjy/Aletheia)
 
 Biolab is a small, local-first research workspace for finding papers, saving
 evidence, parsing selected papers, and asking questions over a paper-specific
