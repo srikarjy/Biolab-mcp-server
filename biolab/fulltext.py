@@ -82,6 +82,13 @@ def resolve_pmcid(external_id: str) -> str | None:
     return pmcid if _PMCID.fullmatch(pmcid) else None
 
 
+def _preserved_pmcid(raw_response: str) -> str | None:
+    """The PMCID listed in a preserved Europe PMC search record, if any."""
+    root = _parse_xml(raw_response) if raw_response else None
+    pmcid = (root.findtext("pmcid") or "") if root is not None else ""
+    return pmcid if _PMCID.fullmatch(pmcid) else None
+
+
 def _text(element: ET.Element) -> str:
     return " ".join("".join(element.itertext()).split())
 
@@ -175,7 +182,8 @@ def download(record: RetrievalRecord) -> dict[str, Any] | None:
     blocks = jats_blocks(record.raw_response) if record.source == "europepmc" and record.raw_response else []
     if blocks:
         return {"pmcid": record.external_id, "xml": record.raw_response, "blocks": blocks, "preserved": True}
-    pmcid = resolve_pmcid(record.external_id)
+    listed = _preserved_pmcid(record.raw_response) if record.source == "europepmc" else None
+    pmcid = listed or resolve_pmcid(record.external_id)
     if pmcid is None:
         return None
     body = _get(f"{API_ROOT}/{pmcid}/fullTextXML")

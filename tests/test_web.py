@@ -654,6 +654,15 @@ def test_main_page_links_each_paper_to_its_source():
     assert r"/^https?:\/\//i.test(link)" in DASHBOARD_HTML
 
 
+def test_main_page_links_trials_to_clinicaltrials_gov():
+    assert "https://clinicaltrials.gov/study/${record.external_id}" in DASHBOARD_HTML
+    assert r"/^NCT\d{8}$/.test(record.external_id)" in DASHBOARD_HTML
+
+
+def test_main_page_links_pmc_only_records_to_europe_pmc():
+    assert "https://europepmc.org/articles/${record.external_id}" in DASHBOARD_HTML
+
+
 def test_project_page_offers_the_parsed_passages_download():
     assert "data-json" in PROJECT_PAGE_HTML
     assert "Parsed passages (JSON)" in PROJECT_PAGE_HTML
