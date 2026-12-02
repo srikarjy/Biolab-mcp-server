@@ -26,6 +26,7 @@ from biolab import (
     pubmed_client,
     rag,
     ranking,
+    retraction_client,
     retrieval_log,
     tools,
     web,
@@ -773,6 +774,32 @@ def save_reviewed_evidence(
     return workspace.save_reviewed_candidates(
         _conn, project_id, ranking_run_id, candidate_ids, owner_id=_bound("mcp:user", ctx), override_note=override_note
     )
+
+
+@mcp.tool(annotations=SEARCH_ANNOTATIONS)
+def check_retractions(pmids: list[str], agent_id: str) -> dict:
+    """Check whether PubMed papers are retracted or carry an Expression of Concern.
+
+    A PMID missing from the result was not returned by PubMed, so absence does not mean
+    "not retracted". Status is read live and is not logged as a retrieval.
+
+    Args:
+        pmids: PubMed IDs to check
+        agent_id: which agent is asking, e.g. "aletheia:single_call"
+    """
+    if not pmids:
+        raise ValueError("pmids must not be empty")
+    if not agent_id.strip():
+        raise ValueError("agent_id must not be empty")
+    if len(pmids) > MAX_RESULTS_CAP:
+        raise ValueError(f"at most {MAX_RESULTS_CAP} pmids per call")
+    return {
+        "statuses": [
+            {"pmid": s.pmid, "retracted": s.retracted, "concern": s.concern,
+             "notice": s.notice, "notice_pmid": s.notice_pmid}
+            for s in retraction_client.check(pmids)
+        ]
+    }
 
 
 @mcp.tool(annotations=SEARCH_ANNOTATIONS)
