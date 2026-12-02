@@ -2,6 +2,7 @@
 
 import hashlib
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -13,6 +14,7 @@ SEARCH_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
 FETCH_URL_TEMPLATE = "https://www.ebi.ac.uk/europepmc/webservices/rest/{id}/fullTextXML"
 TIMEOUT_SECONDS = 15
 RETRIES = 3
+FULL_TEXT_WORKERS = 5  # kept small to stay polite to Europe PMC
 RETRY_BACKOFF_SECONDS = 1.0
 
 
@@ -73,8 +75,11 @@ def fetch_full_text(article_id: str) -> str:
 
 def search_and_fetch(query: str, max_results: int) -> list[EuropePMCArticle]:
     results = search(query, max_results)
+    # Full-text downloads dominate the call, so run them side by side; map() keeps order.
+    with ThreadPoolExecutor(max_workers=FULL_TEXT_WORKERS) as pool:
+        full_texts = list(pool.map(fetch_full_text, [r.findtext("id") or "" for r in results]))
     articles = []
-    for result in results:
+    for result, full_text in zip(results, full_texts):
         article_id = result.findtext("id") or ""
         articles.append(EuropePMCArticle(
             id=article_id,
@@ -89,7 +94,7 @@ def search_and_fetch(query: str, max_results: int) -> list[EuropePMCArticle]:
             pub_year=result.findtext("pubYear") or "",
             pub_type=result.findtext("pubType") or "",
             abstract_text=result.findtext("abstractText") or "",
-            full_text_xml=fetch_full_text(article_id),
+            full_text_xml=full_text,
         ))
     return articles
 
