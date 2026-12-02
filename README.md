@@ -222,6 +222,8 @@ feature-hash fallback so the complete project workflow remains demonstrable.
 
 ## Tests
 
+The server exposes 65 MCP tools. The offline suite (`-m "not live and not benchmark"`, as in CI) has 292 passing tests and 3 skipped.
+
 Run the normal test suite:
 
 ```bash
