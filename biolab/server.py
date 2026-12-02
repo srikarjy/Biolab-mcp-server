@@ -1147,12 +1147,22 @@ def create_hosted_app():
 
 
 if __name__ == "__main__":
-    import uvicorn
+    import sys
 
-    check_exposure(mcp.settings.host)
-    app = create_hosted_app()
+    if "--stdio" in sys.argv[1:]:
+        # Local-subprocess transport used by Aletheia (app/mcp_client.py spawns
+        # `python -m biolab.server --stdio`). No network listener, so no port clash.
+        try:
+            mcp.run(transport="stdio")
+        finally:
+            retrieval_log.stop_writer()
+    else:
+        import uvicorn
 
-    try:
-        uvicorn.run(app, host=mcp.settings.host, port=mcp.settings.port)
-    finally:
-        retrieval_log.stop_writer()
+        check_exposure(mcp.settings.host)
+        app = create_hosted_app()
+
+        try:
+            uvicorn.run(app, host=mcp.settings.host, port=mcp.settings.port)
+        finally:
+            retrieval_log.stop_writer()
